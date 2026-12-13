@@ -167,21 +167,48 @@ def main(folder):
             lora.set_training(model, True)
             torch.cuda.empty_cache()
             run.emit('val', step=step, epoch=round(epoch, 2), **out)
+            return out
 
         def save(epoch, step, name=None):
             name = name or f'lora-e{int(round(epoch)):02d}.safetensors'
             lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
                                                           trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind))
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
+            return name
+
+        # "Only the best": with a held-out song, a LoRA is saved only when the held-out loss reaches a new low,
+        # and the previous best file is deleted. Without held-out songs there is nothing to judge by: save_every applies.
+        keep_best = bool(cfg.get('keep_best')) and bool(held)
+        patience = float(cfg.get('patience') or 0) if held else 0.0      # epochs without a clear improvement before stopping
+        min_delta = float(cfg.get('min_delta') or 0.0)
+        best = dict(loss=None, file=None, epoch=None)                    # lowest held-out loss and the file saved for it
+        mark = dict(loss=None, epoch=0.0)                                # last clear improvement, for patience
+
+        def judge(held_loss, step, epoch):
+            """After a check: keep the best LoRA and say whether training should stop early."""
+            if keep_best and (best['loss'] is None or held_loss < best['loss']):
+                old = best['file']
+                name = save(epoch, step)
+                if old and old != name:
+                    (run.folder / old).unlink(missing_ok=True)
+                best.update(loss=held_loss, file=name, epoch=round(epoch, 2))
+            elif held and (best['loss'] is None or held_loss < best['loss']):
+                best.update(loss=held_loss, epoch=round(epoch, 2))
+            if mark['loss'] is None or held_loss < mark['loss'] - min_delta:
+                mark.update(loss=held_loss, epoch=epoch)
+                return False
+            return patience > 0 and epoch - mark['epoch'] >= patience - 1e-6
 
         run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),
                  parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), truncated=cut, warmup=warmup)
         model.eval(); lora.set_training(model, True)
-        verify(0, 0)
+        base = verify(0, 0)
+        if held:
+            mark['loss'] = base['held']      # the untouched model is the bar the first improvements are measured against
         step = seen = done_tokens = 0; t0 = time.time(); recent = []
         next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
-        stopped = False
-        while step < total and not stopped:
+        stopped = early = False
+        while step < total and not stopped and not early:
             order = train[:]; rng.shuffle(order)
             fitted = 0
             for song, codes in order:
@@ -209,25 +236,34 @@ def main(folder):
                              lr=sched.get_last_lr()[0])
                     recent = []
                     if epoch >= next_val or step == total:
-                        verify(step, epoch)
+                        out = verify(step, epoch)
                         while next_val <= epoch:
                             next_val += float(cfg['val_every'])
-                    if epoch >= next_save or step == total:
+                        if 'held' in out and judge(out['held'], step, epoch):
+                            early = True
+                    if not keep_best and (epoch >= next_save or step == total or early):
                         save(epoch, step)
                         while next_save <= epoch:
                             next_save += float(cfg['save_every'])
-                    if step >= total:
+                    if step >= total or early:
                         break
                 if run.stop_requested():
                     stopped = True
                     break
-            if not fitted and not stopped and step < total:
+            if not fitted and not stopped and not early and step < total:
                 raise RuntimeError('No song fits in the graphics memory: lower the maximum length')
-        if stopped:
+        best_text = f'{best["file"]} (epoch {best["epoch"]:g})' if best['file'] else None
+        if stopped and keep_best and best['file']:
+            run.emit('stopped', message=f'Training stopped: the best LoRA is {best_text}')
+        elif stopped:
             save(seen / len(train), step, 'lora-stopped.safetensors')
             run.emit('stopped', message='Training stopped: the state reached is saved in lora-stopped.safetensors')
+        elif early:
+            message = f'Stopped early: no clear improvement on the held-out songs for {patience:g} epochs'
+            run.emit('done', minutes=round((time.time() - t0) / 60, 1), early=True,
+                     message=message + (f'. Best LoRA: {best_text}' if best_text else ''))
         else:
-            run.emit('done', minutes=round((time.time() - t0) / 60, 1))
+            run.emit('done', minutes=round((time.time() - t0) / 60, 1), message=f'Best LoRA: {best_text}' if best_text else None)
     except Exception as error:
         import traceback
         traceback.print_exc()

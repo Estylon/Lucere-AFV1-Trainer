@@ -82,7 +82,8 @@ La durata viene letta dall'audio. Una canzone senza `.json` o senza descrizione 
 
 1. Ogni canzone viene convertita in "token musicali" (25 al secondo), la stessa lingua in cui Flash scrive la musica. Il risultato viene messo da parte in `data\tokens`, quindi si calcola una volta sola.
 2. Al modello viene mostrato ciò che vedrebbe durante una generazione (descrizione, testo, piano con BPM e tonalità) e gli si chiede di prevedere i token della canzone vera. A ogni errore il LoRA viene corretto un po'.
-3. Ogni tot epoche viene salvato un LoRA (`lora-eNN.safetensors`) e misurato l'andamento.
+3. Ogni tot epoche viene misurato l'andamento. Con **Tieni solo il LoRA migliore** (acceso in partenza, serve almeno una canzone di verifica) un LoRA (`lora-eNN.safetensors`) viene salvato solo quando i brani mai studiati migliorano, e il precedente viene cancellato; spento, viene salvato un LoRA ogni tot epoche.
+4. Con **Ferma se non migliora per (epoche)** (6 in partenza, 0 = mai) il training si chiude in anticipo quando i brani mai studiati non migliorano almeno del minimo impostato nelle impostazioni avanzate (0,01) per quelle epoche.
 
 Nel grafico, **Brani studiati** è l'errore sulle canzoni del training; **Brani mai studiati** è l'errore sulle canzoni di verifica. Se il primo scende e il secondo risale, il modello sta imparando le canzoni a memoria: meglio usare un LoRA di un'epoca precedente. Il giudizio finale va comunque dato a orecchio.
 

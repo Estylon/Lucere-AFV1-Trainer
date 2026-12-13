@@ -21,7 +21,7 @@ export const num = (v: number, digits = 0) => Number(v).toLocaleString(locale(),
 export const tokenizerName = (id?: string) => (id === 'flash-audiotok-v1' ? 'Flash Audio Tokenizer v1' : 'WannabeTokenizer V3')
 
 export function duration(seconds: number) {
-  const m = Math.floor(seconds / 60), s = Math.round(seconds % 60)
+  const total = Math.round(seconds), m = Math.floor(total / 60), s = total % 60     // rounded first: 59.9 s is 1:00, not 0:60
   return `${m}:${String(s).padStart(2, '0')}`
 }
 

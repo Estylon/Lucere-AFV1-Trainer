@@ -6,7 +6,8 @@ from urllib.parse import urlparse, parse_qs, unquote
 
 from . import dataset, flash_lm, jobs, paths, system, tokens
 
-DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7)
+DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7,
+                keep_best=True, patience=6, min_delta=0.01)
 
 
 def model_state():
@@ -62,7 +63,10 @@ def start_training(body):
                   dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
                   accum=number('accum', int, 1, 16), save_every=number('save_every', float, 1, 500), val_every=number('val_every', float, 1, 500),
                   max_tokens=min(24000, max(1500, int(body.get('max_tokens') or system.suggested_max_tokens(system.torch_info().get('vram_gb'))))),
-                  seed=number('seed', int, 0, 999999))
+                  seed=number('seed', int, 0, 999999),
+                  keep_best=bool(DEFAULTS['keep_best'] if body.get('keep_best') is None else body['keep_best']),
+                  patience=0.0 if body.get('patience') == 0 else number('patience', float, 1, 500),
+                  min_delta=number('min_delta', float, 0.0, 1.0))
     return jobs.start(config)
 
 

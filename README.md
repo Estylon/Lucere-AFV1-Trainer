@@ -85,7 +85,8 @@ The length is read from the audio. A song without a `.json` or without a caption
 
 1. Each song is converted into "music tokens" (25 per second), the same language Flash writes music in. The result is cached in `data\cache\tokens`, so this happens once per song and per tokenizer.
 2. The model is shown what it would see during a generation (caption, lyrics, a plan with BPM and key) and asked to predict the tokens of the real song. Every mistake nudges the LoRA.
-3. Every few epochs a LoRA is saved (`lora-eNN.safetensors`) and progress is measured.
+3. Every few epochs progress is measured. With **Keep only the best LoRA** (on by default, needs at least one validation song) a LoRA (`lora-eNN.safetensors`) is saved only when the held-out songs reach a new best, and the previous one is deleted; switched off, a LoRA is saved every few epochs.
+4. With **Stop if no improvement for (epochs)** (6 by default, 0 = off) the training ends early once the held-out songs have not improved by at least the minimum set in the advanced settings (0.01) for that many epochs.
 
 In the chart, **Trained songs** is the error on the songs being trained on; **Held-out songs** is the error on the validation songs. If the first keeps falling while the second rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick. The final judgement is always by ear.
 
