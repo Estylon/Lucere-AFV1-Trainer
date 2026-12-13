@@ -17,6 +17,9 @@ export async function post(path: string, body: any = {}) {
 
 export const num = (v: number, digits = 0) => Number(v).toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
+// Trainings made before there was a choice have no tokenizer written in them: they used WannabeTokenizer V3.
+export const tokenizerName = (id?: string) => (id === 'flash-audiotok-v1' ? 'Flash Audio Tokenizer v1' : 'WannabeTokenizer V3')
+
 export function duration(seconds: number) {
   const m = Math.floor(seconds / 60), s = Math.round(seconds % 60)
   return `${m}:${String(s).padStart(2, '0')}`

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { post, num, duration } from './api'
+import { post, num, duration, tokenizerName } from './api'
 import { t, tr } from './i18n'
 import RunView from './RunView'
 
@@ -83,7 +83,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         <h2>{t('Summary', 'Riepilogo')}</h2>
         <p>{t(<><b>{train.length}</b> songs to train on{held.length ? <>, <b>{held.length}</b> for validation</> : ', none for validation'} · <b>{num(steps)}</b> correction steps in all</>,
           <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
-          {form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}</p>
+          {form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
+          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b></p>
         {train.length > 0 && !held.length && <p className="warn-text">{t('Without a validation song there is no way to tell whether the model learns the style or memorises the songs. You can set one in the Songs tab.',
           'Senza una canzone di verifica non si può capire se il modello impara lo stile o le canzoni a memoria. Puoi impostarne una nella scheda Canzoni.')}</p>}
         {blockers.length > 0 && <ul className="problems">{blockers.map(([text, tab]) => <li key={text}>{text} <button className="link" onClick={() => goto(tab)}>{t('Fix', 'Sistema')}</button></li>)}</ul>}

@@ -25,9 +25,10 @@ def state():
 
 def scan(folder):
     result = dataset.scan(folder)
+    kind = paths.selected_tokenizer()
     for song in result['songs']:
         try:
-            song['tokens_ready'] = tokens.cached(song['path']) is not None
+            song['tokens_ready'] = tokens.cached(song['path'], kind) is not None
         except OSError:
             song['tokens_ready'] = False
         song['lyrics_chars'] = len(song['lyrics'])
@@ -38,7 +39,8 @@ def start_training(body):
     model = model_state()
     if not model['usable']:
         raise ValueError('The Flash model folder is not valid')
-    if not paths.tokenizer_ready():
+    kind = paths.selected_tokenizer()
+    if not paths.tokenizer_ready(kind):
         raise ValueError('The audio tokenizer is not installed yet')
     if not system.torch_info().get('cuda'):
         raise ValueError('PyTorch cannot see an NVIDIA graphics card')
@@ -55,7 +57,7 @@ def start_training(body):
     number = lambda key, kind, low, high: min(high, max(low, kind(DEFAULTS[key] if body.get(key) in (None, '') else body[key])))
     rank = number('rank', int, 1, 256)
     config = dict(name=body.get('name') or Path(body.get('dataset_dir') or 'training').name, model_dir=model['path'],
-                  dataset_dir=body.get('dataset_dir'), songs=songs, trigger=str(body.get('trigger') or '').strip()[:40],
+                  dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind, trigger=str(body.get('trigger') or '').strip()[:40],
                   rank=rank, alpha=number('alpha', float, 0.1, 512) if body.get('alpha') else float(rank),
                   dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
                   accum=number('accum', int, 1, 16), save_every=number('save_every', float, 1, 500), val_every=number('val_every', float, 1, 500),
@@ -121,14 +123,20 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
             if path == '/api/settings':
                 allowed = {k: body[k] for k in ('model_dir', 'dataset_dir', 'trigger', 'form') if k in body}
+                if 'tokenizer' in body:
+                    if body['tokenizer'] not in paths.TOKENIZERS:
+                        raise ValueError('Unknown tokenizer')
+                    if jobs.running():
+                        raise ValueError('A training is already running')
+                    allowed['tokenizer'] = body['tokenizer']
                 paths.save_settings(allowed)
-                return self.reply(200, dict(settings=paths.load_settings(), model=model_state()))
+                return self.reply(200, dict(settings=paths.load_settings(), model=model_state(), tokenizer=system.tokenizer_state()))
             if path == '/api/pick-folder':
                 return self.reply(200, dict(path=system.pick_folder(str(body.get('title') or 'Choose a folder'))))
             if path == '/api/scan':
                 return self.reply(200, scan(body['folder']))
             if path == '/api/tokenizer/download':
-                system.download_tokenizer()
+                system.download_tokenizer(str(body.get('id') or paths.selected_tokenizer()))
                 return self.reply(200, system.tokenizer_state())
             if path == '/api/system/refresh':
                 return self.reply(200, system.torch_info(refresh=True))

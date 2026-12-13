@@ -118,3 +118,12 @@ line.cross { stroke: var(--soft); stroke-width: 1; stroke-dasharray: 3 3; }
 .lang button.on { background: var(--card); color: var(--ink); border-color: var(--accent); font-weight: 600; }
 .credit { margin-top: 10px; font-size: 13px; color: var(--soft); }
 .credit a, .soft a { color: var(--accent); }
+.choices { display: grid; gap: 10px; margin: 12px 0; }
+.choice { border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; }
+.choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.choice .pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; }
+.choice .pick input { margin: 0; accent-color: var(--accent); width: 16px; height: 16px; padding: 0; }
+.choice .pick .pill { margin-left: 0; vertical-align: 0; }
+.choice p { margin: 6px 0 0; }
+.choice button { margin-top: 10px; }
+.choice .repo { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; white-space: nowrap; }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { get, post, num, minutes, stateLabel } from './api'
+import { get, post, num, minutes, stateLabel, tokenizerName } from './api'
 import { t, tr } from './i18n'
 import LossChart from './LossChart'
 
@@ -47,7 +47,7 @@ export default function RunView({ name, refresh, results }: { name: string, refr
       <section className="card">
         <h2>{run.name} <span className={'pill ' + tone}>{label}</span></h2>
         <p className="soft">{run.songs.train === 1 ? t('1 song trained on', '1 canzone studiata') : t(`${run.songs.train} songs trained on`, `${run.songs.train} canzoni studiate`)}{run.songs.held ? t(` · ${run.songs.held} for validation`, ` · ${run.songs.held} di verifica`) : ''} · rank {c.rank} · {num(c.epochs)} {t('epochs', 'epoche')} · {t('learning rate', 'velocità di apprendimento')} {c.lr}
-          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)}</p>
+          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}</p>
 
         {live && <>
           <p className="stage">{STAGES[stage] || t('Preparing', 'Preparazione')}{stopping ? t(' · stop requested, saving and closing…', ' · arresto richiesto, salvo e chiudo…') : ''}</p>

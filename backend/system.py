@@ -42,33 +42,52 @@ def suggested_max_tokens(vram_gb):
 
 
 # ---------------------------------------------------------------- tokenizer download
-_download = None
+_download = None        # (helper process, tokenizer id): one download at a time
 
 
 def _folder_bytes(folder):
     return sum(f.stat().st_size for f in Path(folder).rglob('*') if f.is_file()) if Path(folder).exists() else 0
 
 
+def _download_log(kind):
+    return paths.DATA / f'tokenizer-download-{kind}.log'
+
+
 def tokenizer_state():
-    running = _download is not None and _download.poll() is None
-    failed = _download is not None and _download.poll() not in (None, 0)
-    log = paths.DATA / 'tokenizer-download.log'
-    return dict(ready=paths.tokenizer_ready() and not running, downloading=running,
-                bytes=_folder_bytes(paths.TOKENIZER_DIR) if running else None, total=paths.TOKENIZER_BYTES,
-                error=(log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None),
-                repo=paths.TOKENIZER_REPO, folder=str(paths.TOKENIZER_DIR))
+    """Every tokenizer the program knows, which one new trainings use, and the download in progress if any."""
+    busy = _download[1] if _download is not None and _download[0].poll() is None else None
+    failed = _download[1] if _download is not None and _download[0].poll() not in (None, 0) else None
+    chosen = paths.selected_tokenizer()
+    items = []
+    for kind, spec in paths.TOKENIZERS.items():
+        log = _download_log(kind)
+        items.append(dict(
+            id=kind, label=spec['label'], repo=spec['repo'], folder=str(spec['folder']), total=spec['bytes'],
+            ready=paths.tokenizer_ready(kind) and busy != kind, downloading=busy == kind,
+            # only the big file is counted, so the bar does not start half full when the code is already there
+            bytes=sum(f.stat().st_size for pattern in (spec['weights'], '.cache/huggingface/download/*.incomplete')
+                      for f in spec['folder'].glob(pattern)) if busy == kind else None,
+            error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed == kind and log.is_file() else None))
+    return dict(selected=chosen, ready=next(i['ready'] for i in items if i['id'] == chosen), busy=busy, items=items)
 
 
-def download_tokenizer():
+def download_tokenizer(kind):
+    """Fetch one tokenizer in a helper process: the shared inference code first, then its weights."""
     global _download
-    if _download is not None and _download.poll() is None:
+    if kind not in paths.TOKENIZERS:
+        raise ValueError('Unknown tokenizer')
+    if _download is not None and _download[0].poll() is None:
         return
+    spec = paths.TOKENIZERS[kind]
     paths.DATA.mkdir(parents=True, exist_ok=True)
     code = ('from huggingface_hub import snapshot_download;'
-            f'snapshot_download({paths.TOKENIZER_REPO!r}, revision={paths.TOKENIZER_REVISION!r}, local_dir={str(paths.TOKENIZER_DIR)!r},'
-            "allow_patterns=['WannabeTokenizerV3.safetensors','wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md'])")
-    _download = subprocess.Popen([sys.executable, '-c', code], stdout=open(paths.DATA / 'tokenizer-download.log', 'w', encoding='utf-8'),
-                                 stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'))
+            f'snapshot_download({paths.CODE_REPO!r}, revision={paths.CODE_REVISION!r}, local_dir={str(paths.CODE_DIR)!r},'
+            "allow_patterns=['wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md']);"
+            f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+            f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
+    proc = subprocess.Popen([sys.executable, '-c', code], stdout=open(_download_log(kind), 'w', encoding='utf-8'),
+                            stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'))
+    _download = (proc, kind)
 
 
 # ---------------------------------------------------------------- native dialogs

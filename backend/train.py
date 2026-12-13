@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_lm, jobs, lora, tokens
+from . import flash_lm, jobs, lora, paths, tokens
 
 KINDS = ('plan', 'music', 'end')
 
@@ -88,16 +88,16 @@ def loss_parts(model, ids, kinds, backward=False, chunk=1024):
     return {name: float(sums[i] / counts[i]) for i, name in enumerate(KINDS) if counts[i] > 0}
 
 
-def prepare(run, songs):
+def prepare(run, songs, kind):
     """Tokens for every song; the tokenizer is loaded only if some song is not in the cache yet."""
     tokenizer = None
     out = []
     for i, song in enumerate(songs, 1):
         try:
-            if tokens.cached(song['path']) is None and tokenizer is None:
+            if tokens.cached(song['path'], kind) is None and tokenizer is None:
                 run.emit('stage', stage='tokenizer', message='Loading the audio tokenizer')
-                tokenizer = tokens.load_tokenizer('cuda')
-            codes, head, tail = tokens.song_tokens(tokenizer, song['path'])
+                tokenizer = tokens.load_tokenizer(kind, 'cuda')
+            codes, head, tail = tokens.song_tokens(tokenizer, song['path'], kind)
             out.append(codes)
             run.emit('tokenize', i=i, n=len(songs), name=song['name'], tokens=int(len(codes)), seconds=round(len(codes) / 25))
         except Exception as error:
@@ -113,6 +113,7 @@ def prepare(run, songs):
 def main(folder):
     run = Run(folder)
     cfg = run.cfg
+    kind = cfg.get('tokenizer') or paths.OLD_RUNS_TOKENIZER
     try:
         if not torch.cuda.is_available():
             raise RuntimeError('No NVIDIA graphics card available to PyTorch')
@@ -121,7 +122,7 @@ def main(folder):
         run.emit('start', gpu=gpu.name, vram_gb=round(gpu.total_memory / 2**30, 1), songs=len(cfg['songs']))
 
         run.emit('stage', stage='tokens', message='Converting songs to tokens')
-        all_codes = prepare(run, cfg['songs'])
+        all_codes = prepare(run, cfg['songs'], kind)
         for s, c in zip(cfg['songs'], all_codes):
             if c is not None and len(c) < 250:
                 run.emit('skip', name=s['name'], reason='under 10 seconds of sound once the silence is removed')
@@ -170,7 +171,7 @@ def main(folder):
         def save(epoch, step, name=None):
             name = name or f'lora-e{int(round(epoch)):02d}.safetensors'
             lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
-                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash'))
+                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind))
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
 
         run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),

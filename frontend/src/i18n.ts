@@ -27,6 +27,7 @@ const BACKEND: [RegExp, string][] = [
   [/^PyTorch cannot see an NVIDIA graphics card$/, 'PyTorch non vede una scheda video NVIDIA'],
   [/^No usable song to train on$/, 'Nessuna canzone utilizzabile da studiare'],
   [/^Training not found$/, 'Training non trovato'],
+  [/^Unknown tokenizer$/, 'Tokenizer sconosciuto'],
   [/^Model not found$/, 'Modello non trovato'],
   [/^A model is being built from this LoRA: wait for it to finish$/, 'Si sta creando un modello da questo LoRA: aspetta che finisca'],
   [/^This model is still being built$/, 'Questo modello è ancora in creazione'],

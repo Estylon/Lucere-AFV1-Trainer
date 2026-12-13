@@ -25,10 +25,21 @@ export function FolderField({ value, onChange, title, placeholder }: { value: st
   )
 }
 
-export default function Setup({ st, refresh, next }: any) {
+// What each tokenizer is, in a sentence or two. The figures are measurements, ours and the author's.
+const ABOUT: Record<string, () => any> = {
+  'flash-audiotok-v1': () => t(
+    'WannabeTokenizer V3 retrained by HoppouAI on songs written by Flash itself. On songs made by Flash its tokens match Flash\'s own more often (about 22% identical, against 16-17%); on real recordings we measured no difference between the two. Released under the ACE Music v1 Flash Community License and shared by its author for research, learning and personal projects only.',
+    'Il WannabeTokenizer V3 riallenato da HoppouAI su canzoni scritte da Flash stesso. Sulle canzoni fatte da Flash i suoi token coincidono più spesso con quelli veri (circa il 22% identici, contro il 16-17%); sulle registrazioni reali non abbiamo misurato differenze tra i due. Pubblicato con la ACE Music v1 Flash Community License e condiviso dal suo autore solo per ricerca, studio e progetti personali.'),
+  'wannabe-v3': () => t(
+    'The community tokenizer made for YuE2, the one the first LoRAs for Flash were trained with. Its page states no licence; it is built on YuE2, whose weights are non-commercial (CC BY-NC 4.0), so treat it as non-commercial.',
+    'Il tokenizer della comunità nato per YuE2, quello con cui sono stati allenati i primi LoRA per Flash. La sua pagina non indica una licenza; si basa su YuE2, i cui pesi sono non commerciali (CC BY-NC 4.0): consideralo non commerciale.'),
+}
+
+export default function Setup({ st, refresh, next, changed }: any) {
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
   const torch = st.system.torch, tk = st.tokenizer, m = st.model
+  const chosen = tk.items.find((item: any) => item.id === tk.selected)
   const allReady = torch.cuda && tk.ready && m.usable
   const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }
 
@@ -54,20 +65,38 @@ export default function Setup({ st, refresh, next }: any) {
       </section>
 
       <section className="card">
-        <h2>2 · {t('Audio tokenizer', 'Tokenizer audio')} <Status ok={tk.downloading ? 'busy' : tk.ready}>
-          {tk.downloading ? t('downloading', 'scaricamento') : tk.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
+        <h2>2 · {t('Audio tokenizer', 'Tokenizer audio')} <Status ok={chosen.downloading ? 'busy' : chosen.ready}>
+          {chosen.downloading ? t('downloading', 'scaricamento') : chosen.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
         <p>{t('Turns your songs into the "tokens" Flash\'s model writes when it composes. Without it the model cannot learn from real audio.',
           'Trasforma le tue canzoni nei "token" che il modello di Flash scrive quando compone. Senza, il modello non può studiare audio vero.')}</p>
-        {tk.downloading && <>
-          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (tk.bytes || 0) / tk.total)}%` }} /></div>
-          <p className="soft">{num((tk.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(tk.total / 1e6)} MB</p>
-        </>}
-        {!tk.ready && !tk.downloading && <button className="primary" onClick={() => act(() => post('/api/tokenizer/download'))}>{t('Download the tokenizer (1.7 GB)', 'Scarica il tokenizer (1,7 GB)')}</button>}
-        {tk.error && <pre className="log">{tk.error}</pre>}
-        <p className="soft">{t(<>This is the community's WannabeTokenizer V3 ({tk.repo} on Hugging Face), because Flash's own tokenizer has not been released.
-          It is unofficial and its page states no licence; it is built on YuE2, whose weights are non-commercial (CC BY-NC 4.0), so treat it as non-commercial.</>,
-          <>È il WannabeTokenizer V3 della comunità ({tk.repo} su Hugging Face), perché quello ufficiale di Flash non è stato pubblicato.
-          Non è ufficiale e la sua pagina non indica una licenza; si basa su YuE2, i cui pesi sono non commerciali (CC BY-NC 4.0): consideralo non commerciale.</>)}</p>
+        <p className="soft">{t('Flash\'s own tokenizer has not been released, so the community made two that imitate it. Download one (or both) and select the one to use: new trainings use the selected one.',
+          'Il tokenizer ufficiale di Flash non è stato pubblicato, quindi la comunità ne ha fatti due che lo imitano. Scaricane uno (o entrambi) e seleziona quello da usare: i nuovi training usano quello selezionato.')}</p>
+        <div className="choices" role="radiogroup" aria-label={t('Audio tokenizer', 'Tokenizer audio')}>
+          {tk.items.map((item: any) => {
+            const on = item.id === tk.selected
+            return (
+              <div key={item.id} className={'choice' + (on ? ' on' : '')}>
+                <label className="pick">
+                  <input type="radio" name="tokenizer" checked={on} disabled={!!st.running}
+                    onChange={() => act(async () => { await post('/api/settings', { tokenizer: item.id }); changed?.() })} />
+                  <b>{item.label}</b>
+                  {item.id === 'flash-audiotok-v1' && <span className="pill info">{t('newer', 'più recente')}</span>}
+                  <Status ok={item.downloading ? 'busy' : item.ready}>{item.downloading ? t('downloading', 'scaricamento') : item.ready ? t('downloaded', 'scaricato') : t('not downloaded', 'da scaricare')}</Status>
+                </label>
+                <p className="soft">{ABOUT[item.id]?.()} <span className="repo">{item.repo}</span></p>
+                {item.downloading && <>
+                  <div className="bar"><i style={{ width: `${Math.min(100, 100 * (item.bytes || 0) / item.total)}%` }} /></div>
+                  <p className="soft">{num((item.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(item.total / 1e6)} MB</p>
+                </>}
+                {!item.ready && !item.downloading && <button className={on ? 'primary' : ''} disabled={!!tk.busy}
+                  onClick={() => act(() => post('/api/tokenizer/download', { id: item.id }))}>{t('Download (1.7 GB)', 'Scarica (1,7 GB)')}</button>}
+                {item.error && <pre className="log">{item.error}</pre>}
+              </div>
+            )
+          })}
+        </div>
+        <p className="soft">{t('Both are unofficial and for non-commercial use. They share the same small reading code, fetched with whichever you download first. The tokens of each song are kept separately for each tokenizer, so you can switch back and forth.',
+          'Sono entrambi non ufficiali e per uso non commerciale. Usano lo stesso piccolo codice di lettura, scaricato insieme al primo che prendi. I token di ogni canzone sono conservati separatamente per ciascun tokenizer, quindi puoi passare dall\'uno all\'altro.')}</p>
       </section>
 
       <section className="card">

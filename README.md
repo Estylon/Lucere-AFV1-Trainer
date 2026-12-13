@@ -25,7 +25,7 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 
    Nothing else on the computer is changed. To uninstall, delete the folder.
 2. Double-click **`Start.bat`**. The program window opens. Leave the black console window open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
-3. **Setup**: download the audio tokenizer with the button (1.7 GB) and choose the Flash model folder.
+3. **Setup**: download an audio tokenizer with its button (1.7 GB; there are two to choose from, see below) and choose the Flash model folder.
 4. **Songs**: choose the dataset folder. For each song decide whether it is trained on, kept for validation, or excluded.
 5. **Training**: review the settings (the suggested ones are a good start) and start.
 6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
@@ -83,7 +83,7 @@ The length is read from the audio. A song without a `.json` or without a caption
 
 ## What training does, briefly
 
-1. Each song is converted into "music tokens" (25 per second), the same language Flash writes music in. The result is cached in `data\tokens`, so this happens once per song.
+1. Each song is converted into "music tokens" (25 per second), the same language Flash writes music in. The result is cached in `data\cache\tokens`, so this happens once per song and per tokenizer.
 2. The model is shown what it would see during a generation (caption, lyrics, a plan with BPM and key) and asked to predict the tokens of the real song. Every mistake nudges the LoRA.
 3. Every few epochs a LoRA is saved (`lora-eNN.safetensors`) and progress is measured.
 
@@ -91,9 +91,25 @@ In the chart, **Trained songs** is the error on the songs being trained on; **He
 
 The LoRA file uses the same layout as the one published by HoppouAI (keys `<layer>/<module>/A|B`, rank and alpha in the metadata).
 
+## The two tokenizers
+
+The tokenizer is what turns your songs into the tokens the model learns from. Flash's own has not been released, so the Setup screen offers two made by the community. Download one or both and select the one new trainings use; the tokens of each song are kept separately for each.
+
+| | Flash Audio Tokenizer v1 | WannabeTokenizer V3 |
+|---|---|---|
+| Made by | HoppouAI | ManyOtherFunctions |
+| What it is | WannabeTokenizer V3 retrained on 437 songs written by Flash | Made for YuE2; the first LoRAs for Flash were trained with it |
+| Tokens identical to Flash's own, on songs made by Flash | about 22% | 16-17% |
+| On real recordings | no difference measured between the two | |
+| Licence | ACE Music v1 Flash Community License; research, learning and personal projects only | none stated; built on YuE2 (CC BY-NC 4.0) |
+
+The match figures are the author's (22.8% against 16.0% on 20 songs) and ours (22.0% against 17.4% on 8 songs). On real recordings we compared them by how well Flash's renderer rebuilds the audio from the tokens, on 13 songs: the two scored the same. We have not yet compared, by ear, two LoRAs trained on the same songs with one and the other, so we cannot tell you which gives the better LoRA: the newer one is selected by default because it is closer to Flash on Flash's own songs and has a stated licence.
+
+Each saved LoRA records which tokenizer it was trained with (`tokenizer` in the file's metadata).
+
 ## Limits you should know about
 
-- **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses the community's *WannabeTokenizer V3*, which imitates it. Its tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
+- **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses one of two community tokenizers that imitate it (see [The two tokenizers](#the-two-tokenizers)). Their tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
 - **Long songs.** With 24 GB about 5 minutes of a song fit; the rest of the track is ignored. With less memory the limit is lower. The limits suggested for cards under 24 GB are estimates, not measurements.
 - **One training at a time.**
 - **Deleting a built model.** Its `dit` and `decoder` are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals.
@@ -107,7 +123,10 @@ The LoRA file uses the same layout as the one published by HoppouAI (keys `<laye
   - If you share a LoRA or a merged model, include the agreement, say what you changed, and state that it is based on ACE Music v1 Flash with a link to acemusic.ai. Each folder this program builds already contains the agreement, a `NOTICE` and a `README.md` saying what was modified.
   - Its Acceptable Use Policy forbids imitating the voice, name or likeness of a real, identifiable singer or artist without their consent (for a deceased artist, the consent of whoever holds the rights), and forbids infringing other people's rights. A LoRA trained to sound like a specific artist needs that consent.
   - Commercial use is allowed within limits (a revenue threshold, and a separate licence for music-generation services). Read the agreement in your model folder; this summary is not legal advice.
-- **The tokenizer.** WannabeTokenizer V3 (`ManyOtherFunctions/Yue2-WannabeTokenizer` on Hugging Face) is downloaded at a pinned revision when you press the button; it is not included here. Its page states no licence. It is built on YuE2, whose weights are released under **CC BY-NC 4.0**, so treat it as non-commercial. Whether that reaches a LoRA trained on its tokens is not settled; if you plan commercial use, assume it might.
+- **The tokenizers.** Neither is included here; each is downloaded at a pinned revision when you press its button. Both are for non-commercial use:
+  - *Flash Audio Tokenizer v1* (`HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer` on Hugging Face) is released under the ACE Music v1 Flash Community License, and its author shares it for research, learning and personal projects only. It is a fine-tune of WannabeTokenizer V3, so the terms below apply to it as well.
+  - *WannabeTokenizer V3* (`ManyOtherFunctions/Yue2-WannabeTokenizer`) states no licence on its page. It is built on YuE2, whose weights are released under **CC BY-NC 4.0**, so treat it as non-commercial. The small reading code both tokenizers run on comes from this repository.
+  - Whether these terms reach a LoRA trained on their tokens is not settled; if you plan commercial use, assume they might.
 - **Your songs.** Train only on music you have the rights to use this way.
 
 ## Folder layout
@@ -116,8 +135,8 @@ The LoRA file uses the same layout as the one published by HoppouAI (keys `<laye
 Install.bat, Start.bat    setup and launch
 backend\                  local server and training (Python)
 frontend\                 interface (React); the built version is in frontend\dist
-vendor\WannabeTokenizer   audio tokenizer (downloaded by the program)
-data\tokens               tokens of the songs already converted
+vendor\                   audio tokenizers (downloaded by the program)
+data\cache\tokens         tokens of the songs already converted
 data\runs\<name>          one training: config.json, progress.jsonl, lora-*.safetensors, models\
 ```
 

@@ -10,19 +10,43 @@ SETTINGS = DATA / 'settings.json'
 VENDOR = ROOT / 'vendor'
 FRONTEND = ROOT / 'frontend' / 'dist'
 
-# The audio tokenizer. Flash's own was not released; this community one (MERT features and a quantizer on the
-# same 32,768-entry codebook) was measured to give tokens Flash's renderer treats almost like its own.
-# The revision is pinned so that the code downloaded is the code that was reviewed.
-TOKENIZER_REPO = 'ManyOtherFunctions/Yue2-WannabeTokenizer'
-TOKENIZER_REVISION = '093dc3d008601abc2c3ae51eceebf61329805a40'
-TOKENIZER_DIR = VENDOR / 'WannabeTokenizer'
-TOKENIZER_WEIGHTS = TOKENIZER_DIR / 'WannabeTokenizerV3.safetensors'
-TOKENIZER_BYTES = 1_700_000_000        # rough size, for the progress bar only
+# The audio tokenizers. Flash's own was not released; these community ones (MERT features and a quantizer on the
+# same 32,768-entry codebook) give tokens Flash's renderer treats almost like its own. Both run on the same
+# inference code, taken from the first repository. Revisions are pinned so that what is downloaded is what was reviewed.
+#   shift: frames the output is moved forward to land on Flash's clock (flash[i] == tokenizer[i + shift]), as measured.
+CODE_REPO = 'ManyOtherFunctions/Yue2-WannabeTokenizer'
+CODE_REVISION = '093dc3d008601abc2c3ae51eceebf61329805a40'
+CODE_DIR = VENDOR / 'WannabeTokenizer'
+TOKENIZERS = {
+    'flash-audiotok-v1': dict(
+        label='Flash Audio Tokenizer v1', repo='HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer',
+        revision='d189e3634208cdcb0cee6cdfbb458543e5130f43', folder=VENDOR / 'FlashAudioTokenizer',
+        weights='flash-audiotok-v1.safetensors', extra=['LICENSE', 'NOTICE', 'README.md'], shift=0, bytes=1_698_037_984),
+    'wannabe-v3': dict(
+        label='WannabeTokenizer V3', repo=CODE_REPO, revision=CODE_REVISION, folder=CODE_DIR,
+        weights='WannabeTokenizerV3.safetensors', extra=[], shift=1, bytes=1_700_000_000),
+}
+DEFAULT_TOKENIZER = 'flash-audiotok-v1'
+OLD_RUNS_TOKENIZER = 'wannabe-v3'      # trainings made before there was a choice
 
 
-def tokenizer_ready():
-    return TOKENIZER_WEIGHTS.is_file() and (TOKENIZER_DIR / 'wannabe_tokenizer' / 'quantizer.py').is_file() \
-        and not list(TOKENIZER_DIR.glob('.cache/huggingface/download/*.incomplete'))
+def tokenizer_weights(kind):
+    spec = TOKENIZERS[kind]
+    return spec['folder'] / spec['weights']
+
+
+def tokenizer_ready(kind):
+    spec = TOKENIZERS[kind]
+    return tokenizer_weights(kind).is_file() and (CODE_DIR / 'wannabe_tokenizer' / 'quantizer.py').is_file() \
+        and not list(spec['folder'].glob('.cache/huggingface/download/*.incomplete'))
+
+
+def selected_tokenizer():
+    """The tokenizer new trainings use: the one chosen in Setup, else one that is installed, else the suggested one."""
+    chosen = load_settings().get('tokenizer')
+    if chosen in TOKENIZERS:
+        return chosen
+    return next((kind for kind in TOKENIZERS if tokenizer_ready(kind)), DEFAULT_TOKENIZER)
 
 
 def load_settings():

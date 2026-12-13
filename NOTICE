@@ -15,9 +15,11 @@ the Apache License, Version 2.0.
 The LoRA file layout and the training recipe follow the
 ACE-Music-v1-Flash-LM-HoppouAI-LoRA release by HoppouAI.
 
-The audio tokenizer the program downloads on request is WannabeTokenizer V3
-(ManyOtherFunctions/Yue2-WannabeTokenizer on Hugging Face). It is not included
-and is subject to its own terms.
+The audio tokenizers the program downloads on request are Flash Audio
+Tokenizer v1 by HoppouAI (HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer on
+Hugging Face) and WannabeTokenizer V3 by ManyOtherFunctions
+(ManyOtherFunctions/Yue2-WannabeTokenizer), whose reading code both run on.
+They are not included and are subject to their own terms.
 
 frontend/dist contains React, React DOM and Scheduler, Copyright (c) Meta
 Platforms, Inc. and affiliates, under the MIT License (see
