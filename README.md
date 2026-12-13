@@ -54,7 +54,7 @@ Inside, `lm` holds the model with the LoRA merged in; `dit` and `decoder` are li
 
 ## Dataset format
 
-A folder with, for each song, an audio file (`.mp3`, `.wav`, `.flac`, `.ogg`) and a `.json` file with the same name:
+A folder with, for each song, an audio file (`.mp3`, `.wav`, `.flac`, `.ogg`) and its caption and lyrics, either in a `.json` file or in `.txt` files with the same name. With a `.json`:
 
 ```
 Artist - Song.mp3
@@ -79,7 +79,29 @@ Artist - Song.json
 | `bpm`, `keyscale` (or `key`), `timesignature`, `language` | no | If missing, that line of the "plan" is left out |
 | `is_instrumental` | no | `true` to ignore the lyrics |
 
-The length is read from the audio. A song without a `.json` or without a caption is reported and not used.
+### Text files instead of a `.json`
+
+One text file per thing, named after the audio file:
+
+```
+Artist - Song.mp3
+Artist - Song.caption.txt
+Artist - Song.lyrics.txt
+```
+
+| File | Read as | Notes |
+|---|---|---|
+| `Song.caption.txt` (or `.prompt.txt`, `.description.txt`) | caption | |
+| `Song.tags.txt` (or `.tag.txt`) | caption | Only when there is no caption file |
+| `Song.lyrics.txt` (or `.lyric.txt`, `.testo.txt`) | lyrics | |
+| `Song.txt` | caption, then lyrics | The lyrics start at the first `[Section]` line; a `[Lyrics]` line is only a mark and is dropped |
+
+- A suffix after the word is fine: `Song.caption_v2.txt`, `Song.lyrics-final.txt`. When a song has both the plain name and one with a suffix, the plain one is used and the table says so.
+- Inside any text file, lines such as `# Caption`, `# Lyrics`, `# Language`, `# BPM`, `# Key` start a part, so one file can carry several things. What comes before the first such line is what the file's name says.
+- If a `.json` is there too, it comes first and the text files fill in only what it does not give.
+- In the Songs page, open a song to see which file its caption and its lyrics came from.
+
+The length is read from the audio. A song with no caption in any of these files is reported and not used. A lyrics line longer than 200 characters is flagged: it usually means the line breaks were lost.
 
 ## What training does, briefly
 

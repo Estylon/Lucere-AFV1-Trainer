@@ -51,7 +51,7 @@ Dentro, `lm` contiene il modello con il LoRA fuso; `dit` e `decoder` sono colleg
 
 ## Formato del dataset
 
-Una cartella con, per ogni canzone, un file audio (`.mp3`, `.wav`, `.flac`, `.ogg`) e un file `.json` con lo stesso nome:
+Una cartella con, per ogni canzone, un file audio (`.mp3`, `.wav`, `.flac`, `.ogg`) più la sua descrizione e il suo testo, in un file `.json` oppure in file `.txt` con lo stesso nome. Con un `.json`:
 
 ```
 Artista - Canzone.mp3
@@ -76,7 +76,29 @@ Artista - Canzone.json
 | `bpm`, `keyscale` (o `key`), `timesignature`, `language` | no | Se mancano, quella riga del "piano" viene lasciata vuota |
 | `is_instrumental` | no | `true` per ignorare il testo |
 
-La durata viene letta dall'audio. Una canzone senza `.json` o senza descrizione viene segnalata e non usata.
+### File di testo al posto del `.json`
+
+Un file di testo per ogni cosa, con il nome del file audio:
+
+```
+Artista - Canzone.mp3
+Artista - Canzone.caption.txt
+Artista - Canzone.lyrics.txt
+```
+
+| File | Letto come | Note |
+|---|---|---|
+| `Canzone.caption.txt` (oppure `.prompt.txt`, `.description.txt`) | descrizione | |
+| `Canzone.tags.txt` (oppure `.tag.txt`) | descrizione | Solo se manca un file di descrizione |
+| `Canzone.lyrics.txt` (oppure `.lyric.txt`, `.testo.txt`) | testo | |
+| `Canzone.txt` | descrizione, poi testo | Il testo comincia alla prima riga `[Sezione]`; una riga `[Lyrics]` è solo un segnale e viene tolta |
+
+- Dopo la parola può esserci un suffisso: `Canzone.caption_v2.txt`, `Canzone.lyrics-final.txt`. Se una canzone ha sia il nome semplice sia uno con il suffisso, viene usato quello semplice e la tabella lo segnala.
+- Dentro qualsiasi file di testo, righe come `# Caption`, `# Lyrics`, `# Language`, `# BPM`, `# Key` aprono una parte, così un solo file può contenere più cose. Ciò che viene prima della prima di queste righe è quello che dice il nome del file.
+- Se c'è anche un `.json`, viene prima lui e i file di testo completano solo ciò che manca.
+- Nella pagina Canzoni, apri una canzone per vedere da quale file arrivano la descrizione e il testo.
+
+La durata viene letta dall'audio. Una canzone senza descrizione in nessuno di questi file viene segnalata e non usata. Una riga di testo più lunga di 200 caratteri viene segnalata: di solito vuol dire che gli a capo sono andati persi.
 
 ## Cosa fa il training, in breve
 

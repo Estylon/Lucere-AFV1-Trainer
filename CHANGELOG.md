@@ -12,6 +12,12 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the held-out songs have not improved by at least "Clear improvement (minimum)" (advanced settings, 0.01 by
   default) for that many epochs. The untouched model is the first bar to beat.
 - At the end of a run the results say which file is the best LoRA (and, after an early stop, why it stopped).
+- **Caption and lyrics from text files**, next to the `.json`: `Song.caption.txt` (also `prompt`, `description`,
+  then `tags` / `tag`), `Song.lyrics.txt` (also `lyric`, `testo`), or a plain `Song.txt` with the caption followed
+  by the lyrics. A suffix after the word is accepted (`Song.caption_v2.txt`), and `# Lyrics`, `# Language`,
+  `# BPM`, `# Key` lines inside a file start a part. A `.json` still comes first; text files fill in the rest.
+- The Songs page shows which file each song's caption and lyrics came from, and flags a song with two versions of
+  the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
 - "Stop and save" with "Keep only the best LoRA" on no longer writes `lora-stopped.safetensors` when a best LoRA

@@ -12,6 +12,12 @@ export const locale = () => (current === 'it' ? 'it-IT' : 'en-US')
 const BACKEND: [RegExp, string][] = [
   [/^The \.json file cannot be read: (.*)$/s, 'Il file .json non si legge: $1'],
   [/^No \.json file with caption and lyrics$/, 'Manca il file .json con descrizione e testo'],
+  [/^No \.json or \.txt file with the caption$/, 'Manca un file .json o .txt con la descrizione'],
+  [/^No caption found$/, 'Nessuna descrizione trovata nei file di questa canzone'],
+  [/^The file (.*) cannot be read: (.*)$/s, 'Il file $1 non si legge: $2'],
+  [/^More than one caption file: using (.*), not (.*)$/, 'Più di un file di descrizione: uso $1, non $2'],
+  [/^More than one lyrics file: using (.*), not (.*)$/, 'Più di un file di testo: uso $1, non $2'],
+  [/^A lyrics line is (\d+) characters long: check the line breaks$/, 'Una riga del testo è lunga $1 caratteri: controlla gli a capo'],
   [/^The audio cannot be read: (.*)$/s, "L'audio non si legge: $1"],
   [/^The \.json has no caption$/, 'Nel .json manca la descrizione ("caption")'],
   [/^No lyrics: treated as instrumental$/, 'Senza testo: trattata come strumentale'],

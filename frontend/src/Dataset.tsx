@@ -3,6 +3,14 @@ import { post, duration, minutes, num } from './api'
 import { t, tr } from './i18n'
 import { FolderField } from './Setup'
 
+// The file a song's caption or lyrics came from, without repeating the song's name: "*.caption.txt".
+function source(song: any, field: string) {
+  const file: string | undefined = song.sources?.[field]
+  if (!file) return null
+  const same = file.toLowerCase().startsWith(song.name.toLowerCase())
+  return <span className="source"> · {same ? '*' + file.slice(song.name.length) : file}</span>
+}
+
 const EXAMPLE = `{
   "caption": "80s funk pop, high male vocal, slap bass, drum machine...",
   "lyrics": "[Verse]\\nFirst line of the lyrics\\nSecond line\\n\\n[Chorus]\\n...",
@@ -40,8 +48,8 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
   return (
     <>
       <header className="page"><h1>{t('Songs', 'Canzoni')}</h1>
-        <p>{t(<>Choose the folder with the songs the model should learn from. Each song is an audio file plus a <code>.json</code> file with the same name, holding its caption and lyrics.</>,
-          <>Scegli la cartella con le canzoni da far studiare al modello. Ogni canzone è un file audio più un file <code>.json</code> con lo stesso nome, che contiene descrizione e testo.</>)}</p></header>
+        <p>{t(<>Choose the folder with the songs the model should learn from. Each song is an audio file plus its caption and lyrics, in a <code>.json</code> file or in <code>.txt</code> files with the same name.</>,
+          <>Scegli la cartella con le canzoni da far studiare al modello. Ogni canzone è un file audio più la sua descrizione e il suo testo, in un file <code>.json</code> oppure in file <code>.txt</code> con lo stesso nome.</>)}</p></header>
       {error && <div className="banner bad">{error}</div>}
 
       <section className="card">
@@ -53,10 +61,12 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
             `${usable.length} canzoni utilizzabili su ${songs.length} · ${minutes(scan.seconds / 60)} di musica`)}</span>}
         </div>
         <details>
-          <summary>{t('What a song\'s .json file looks like', 'Com\'è fatto il file .json di una canzone')}</summary>
+          <summary>{t('How to write a song\'s caption and lyrics', 'Come scrivere descrizione e testo di una canzone')}</summary>
           <p className="soft">{t(<>Same name as the audio file, for example <code>Song.mp3</code> and <code>Song.json</code>. Only <code>caption</code> is required; without <code>lyrics</code> the song is treated as instrumental. Audio formats read: mp3, wav, flac, ogg.</>,
             <>Stesso nome del file audio, ad esempio <code>Song.mp3</code> e <code>Song.json</code>. Solo <code>caption</code> è obbligatorio; senza <code>lyrics</code> la canzone è trattata come strumentale. Formati audio letti: mp3, wav, flac, ogg.</>)}</p>
           <pre className="log">{EXAMPLE}</pre>
+          <p className="soft">{t(<>Or text files, one per thing: <code>Song.caption.txt</code> for the caption (also <code>prompt</code>, <code>description</code>, or <code>tags</code> when there is no caption file) and <code>Song.lyrics.txt</code> for the lyrics (also <code>lyric</code>, <code>testo</code>). A suffix after the word is fine: <code>Song.caption_v2.txt</code>. A plain <code>Song.txt</code> is read as the caption, followed by the lyrics from the first <code>[Section]</code> line on. Inside a text file, lines such as <code>#&nbsp;Lyrics</code>, <code>#&nbsp;Language</code>, <code>#&nbsp;BPM</code> and <code>#&nbsp;Key</code> start a part. If both exist, the <code>.json</code> comes first and the text files fill in what it does not give. Open a song in the table to see which file each part came from.</>,
+            <>Oppure file di testo, uno per cosa: <code>Song.caption.txt</code> per la descrizione (anche <code>prompt</code>, <code>description</code>, oppure <code>tags</code> se manca un file di descrizione) e <code>Song.lyrics.txt</code> per il testo (anche <code>lyric</code>, <code>testo</code>). Dopo la parola può esserci un suffisso: <code>Song.caption_v2.txt</code>. Un semplice <code>Song.txt</code> viene letto come descrizione, seguita dal testo a partire dalla prima riga <code>[Sezione]</code>. Dentro un file di testo, righe come <code>#&nbsp;Lyrics</code>, <code>#&nbsp;Language</code>, <code>#&nbsp;BPM</code> e <code>#&nbsp;Key</code> aprono una parte. Se ci sono entrambi, il <code>.json</code> viene prima e i file di testo completano ciò che manca. Apri una canzone nella tabella per vedere da quale file arriva ogni parte.</>)}</p>
         </details>
         {scan?.unsupported?.length > 0 && <p className="warn-text">{t('Audio files in formats that are not read (convert them to mp3, wav or flac): ', 'File audio in formati non letti (convertili in mp3, wav o flac): ')}{scan.unsupported.join(', ')}</p>}
       </section>
@@ -88,10 +98,10 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
                   </tr>,
                   open === s.path && <tr key={s.path + ':detail'} className="detail"><td colSpan={5}>
                     <div className="two">
-                      <div><h4>{t('Caption', 'Descrizione')}</h4><p>{s.caption || '—'}</p>
+                      <div><h4>{t('Caption', 'Descrizione')}{source(s, 'caption')}</h4><p>{s.caption || '—'}</p>
                         <p className="soft">{[s.bpm && `${num(s.bpm)} BPM`, s.keyscale, s.timesignature && `${t('time', 'tempo')} ${s.timesignature}/4`, s.language && `${t('language', 'lingua')} ${s.language}`].filter(Boolean).join(' · ')
                           || t('No BPM, key or language given', 'Nessun dato su BPM, tonalità, lingua')}</p></div>
-                      <div><h4>{t('Lyrics', 'Testo')}</h4><pre className="log">{s.lyrics || t('(instrumental)', '(strumentale)')}</pre></div>
+                      <div><h4>{t('Lyrics', 'Testo')}{source(s, 'lyrics')}</h4><pre className="log">{s.lyrics || t('(instrumental)', '(strumentale)')}</pre></div>
                     </div></td></tr>,
                 ]
               })}
