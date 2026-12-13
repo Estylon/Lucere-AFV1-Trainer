@@ -1,0 +1,133 @@
+"""LoRA on the language model: where it goes, how it is saved, how it is merged into a model folder.
+
+File layout (the one the community LoRAs for this model use): for every adapted matrix two tensors
+"<stored layer>/<module path with slashes>/A" [rank, in] and ".../B" [out, rank]; metadata rank, alpha.
+The two passes through a middle layer share one LoRA, because they share the layer's weights.
+"""
+import math, os, shutil, subprocess
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
+
+FLASH_NOTICE = ('ACE Music v1 Flash is licensed under the ACE Music v1 Flash Community License Agreement, '
+                'Copyright © 2026 TimeDomain, Inc. All Rights Reserved.')
+TARGETS = ('linear_attn.in_proj_qkv', 'linear_attn.in_proj_z', 'linear_attn.out_proj', 'self_attn.q_proj', 'self_attn.k_proj',
+           'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj')
+
+
+class LoRALinear(nn.Module):
+    def __init__(self, base, A, B, scale, dropout):
+        super().__init__()
+        self.base, self.A, self.B, self.scale = base, A, B, scale
+        self.drop = nn.Dropout(dropout)
+
+    def forward(self, x):
+        return self.base(x) + F.linear(F.linear(self.drop(x), self.A.to(x.dtype)), self.B.to(x.dtype)) * self.scale
+
+
+class Checkpointed(nn.Module):
+    """Runs one layer under gradient checkpointing, so only one layer's graph is in memory at a time."""
+    def __init__(self, inner):
+        super().__init__()
+        self.inner = inner
+
+    def forward(self, hidden_states, *args, **kwargs):
+        if torch.is_grad_enabled() and hidden_states.requires_grad:
+            return checkpoint(lambda h: self.inner(h, *args, **kwargs), hidden_states, use_reentrant=False)
+        return self.inner(hidden_states, *args, **kwargs)
+
+
+def add_lora(model, layout, rank, alpha, dropout):
+    params = nn.ParameterDict()
+    layers = model.model.layers
+    for logical, layer in enumerate(layers):
+        inner = getattr(layer, 'layer', layer)          # a Boundary wraps the first middle layer of each pass
+        for name in TARGETS:
+            try:
+                base = inner.get_submodule(name)
+            except AttributeError:
+                continue
+            key = f'{layout[logical]}.{name}'.replace('.', '/')
+            if key + '/A' not in params:
+                A = nn.Parameter(torch.empty(rank, base.in_features, device=base.weight.device, dtype=torch.float32))
+                nn.init.kaiming_uniform_(A, a=math.sqrt(5))
+                params[key + '/A'] = A
+                params[key + '/B'] = nn.Parameter(torch.zeros(base.out_features, rank, device=base.weight.device, dtype=torch.float32))
+            parent, _, leaf = name.rpartition('.')
+            setattr(inner.get_submodule(parent), leaf, LoRALinear(base, params[key + '/A'], params[key + '/B'], alpha / rank, dropout))
+        # the loop boundary stays outside the checkpoint: it carries state from the first pass to the next
+        if hasattr(layer, 'layer'):
+            layer.layer = Checkpointed(layer.layer)
+        else:
+            layers[logical] = Checkpointed(layer)
+    return params
+
+
+def set_training(model, on):
+    for m in model.modules():
+        if isinstance(m, LoRALinear):
+            m.train(on)
+
+
+def save_lora(params, path, meta):
+    from safetensors.torch import save_file
+    save_file({k: v.detach().cpu().contiguous() for k, v in params.items()}, str(path), metadata={k: str(v) for k, v in meta.items()})
+
+
+def merge(model_dir, lora_path, out_dir, strength=1.0):
+    """A complete Flash model folder with the LoRA baked into the language model.
+
+    lm/ is written new (weights merged, small files copied); dit/ and decoder/ are links to the original
+    folders, so the result costs about 4 GB. Give the folder to the engine as its models folder.
+    """
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+    model_dir, out_dir = Path(model_dir), Path(out_dir)
+    src = model_dir / 'lm'
+    (out_dir / 'lm').mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name == 'model.safetensors':
+            continue
+        if item.is_dir():
+            shutil.copytree(item, out_dir / 'lm' / item.name, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, out_dir / 'lm' / item.name)
+    with safe_open(str(lora_path), 'pt') as f:
+        meta = f.metadata() or {}
+    scale = float(meta['alpha']) / float(meta['rank']) * float(strength)
+    lora = load_file(str(lora_path))
+    state = load_file(str(src / 'model.safetensors'))
+    with safe_open(str(src / 'model.safetensors'), 'pt') as f:
+        base_meta = f.metadata()
+    count = 0
+    for key in sorted(k[:-2] for k in lora if k.endswith('/A')):
+        layer, _, name = key.partition('/')
+        target = f'model.language_model.layers.{layer}.{name.replace("/", ".")}.weight'
+        if target not in state:
+            raise ValueError(f'The LoRA does not match this model: {target}')
+        w = state[target]
+        state[target] = (w.double() + lora[key + '/B'].double() @ lora[key + '/A'].double() * scale).to(w.dtype)
+        count += 1
+    save_file(state, str(out_dir / 'lm' / 'model.safetensors'), metadata=base_meta)
+    for part in ('dit', 'decoder'):
+        if (model_dir / part).is_dir() and not (out_dir / part).exists():
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', str(out_dir / part), str(model_dir / part)], check=True, capture_output=True)
+            else:
+                os.symlink(model_dir / part, out_dir / part, target_is_directory=True)
+    for item in model_dir.iterdir():
+        if item.is_file() and item.name.upper().startswith('LICENSE'):
+            shutil.copy2(item, out_dir / item.name)
+    # What the model's licence asks of anyone who passes a modified copy on: its text, a NOTICE, and a statement of what changed.
+    (out_dir / 'NOTICE').write_text(FLASH_NOTICE + '\n', encoding='utf-8')
+    (out_dir / 'README.md').write_text(
+        '# ACE Music v1 Flash with a LoRA merged in\n\n'
+        'This folder is based on [ACE Music](https://acemusic.ai) v1 Flash and was built with Lucere AFV1 Trainer.\n\n'
+        f'**Modified file:** `lm/model.safetensors`. The LoRA `{Path(lora_path).name}` was merged into {count} weight matrices of the '
+        f'language model at strength {float(strength):g}. Every other file is an unchanged copy of, or a link to, the original model.\n\n'
+        'It is a Model Derivative under the ACE Music v1 Flash Community License Agreement (see `LICENSE`), including its Acceptable Use Policy. '
+        'If you pass this folder on, keep `LICENSE`, `NOTICE` and this file with it.\n', encoding='utf-8')
+    return count

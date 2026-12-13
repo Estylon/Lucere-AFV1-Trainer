@@ -1,0 +1,8 @@
+# PyTorch and torchaudio are installed separately by Installa.bat, from the build that matches the graphics card.
+transformers==5.16.1
+safetensors>=0.5
+tokenizers>=0.21
+huggingface_hub>=0.30
+numpy>=1.26
+soundfile>=0.13
+pyyaml>=6.0

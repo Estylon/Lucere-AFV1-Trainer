@@ -1,0 +1,108 @@
+# Lucere AFV1 Trainer
+
+*[English version](README.md)*
+
+Programma con interfaccia grafica per allenare un **LoRA** sul modello [ACE Music](https://acemusic.ai) v1 Flash partendo dalle tue canzoni.
+
+È un progetto indipendente della comunità: non è realizzato né approvato dagli autori di ACE Music e non contiene il modello.
+
+Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive* la canzone (melodia, arrangiamento, modo di cantare, struttura). Le parti che trasformano la scrittura in suono (DiT e decoder) non vengono toccate.
+
+## Cosa serve
+
+- Windows 10/11 a 64 bit
+- Scheda video NVIDIA. Sviluppato e provato solo su Windows 11 con una RTX 4090 (24 GB); con meno memoria si allena su canzoni più corte (il programma propone il limite)
+- Circa 12 GB liberi su disco per l'installazione, più circa 4 GB per ogni modello finale creato
+- La cartella del modello **ACE Music V1 Flash** (con dentro `lm`, `dit`, `decoder`): non viene scaricata dal programma, la indichi tu
+
+## Come si usa
+
+1. Doppio clic su **`Install.bat`** (una volta sola). Installa nella cartella del programma:
+   - `uv` (se non c'è già), che scarica Python 3.12 in `.venv`
+   - PyTorch con supporto alla scheda video (circa 3 GB) e le altre librerie
+   Non modifica nient'altro sul computer. Per disinstallare basta cancellare la cartella.
+2. Doppio clic su **`Start.bat`**. Si apre la finestra del programma. La finestra nera va lasciata aperta.
+3. **Preparazione**: scarica il tokenizer audio con il pulsante (1,7 GB) e indica la cartella del modello Flash.
+4. **Canzoni**: scegli la cartella del dataset. Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
+5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia.
+6. **Risultati**: guarda il grafico, scegli un LoRA salvato e premi **Crea modello**. Ottieni una cartella completa di Flash con il LoRA fuso dentro.
+
+### Usare il modello creato
+
+La cartella creata si trova in `data\runs\<nome>\models\...` e ha la stessa forma del modello originale. Va indicata come cartella dei modelli al programma con cui generi. Per il motore ufficiale:
+
+```
+acemusic serve --models "<cartella del programma>\data\runs\<nome>\models\<lora>-x1.0"
+```
+
+Dentro, `lm` contiene il modello con il LoRA fuso; `dit` e `decoder` sono collegamenti agli originali (non occupano spazio). Se poi vuoi una versione quantizzata, quantizza *dopo* la fusione.
+
+## Formato del dataset
+
+Una cartella con, per ogni canzone, un file audio (`.mp3`, `.wav`, `.flac`, `.ogg`) e un file `.json` con lo stesso nome:
+
+```
+Artista - Canzone.mp3
+Artista - Canzone.json
+```
+
+```json
+{
+  "caption": "Funk pop anni 80, voce maschile acuta, basso slap, batteria elettronica",
+  "lyrics": "[Verse]\nPrima riga\nSeconda riga\n\n[Chorus]\n...",
+  "bpm": 117,
+  "keyscale": "A minor",
+  "timesignature": "4",
+  "language": "en"
+}
+```
+
+| Campo | Obbligatorio | Note |
+|---|---|---|
+| `caption` (oppure `prompt`, `description`, `tags`) | sì | Descrizione del suono, in inglese |
+| `lyrics` (oppure `lyric`) | no | Testo con le sezioni tra parentesi quadre. Se manca, la canzone è trattata come strumentale |
+| `bpm`, `keyscale` (o `key`), `timesignature`, `language` | no | Se mancano, quella riga del "piano" viene lasciata vuota |
+| `is_instrumental` | no | `true` per ignorare il testo |
+
+La durata viene letta dall'audio. Una canzone senza `.json` o senza descrizione viene segnalata e non usata.
+
+## Cosa fa il training, in breve
+
+1. Ogni canzone viene convertita in "token musicali" (25 al secondo), la stessa lingua in cui Flash scrive la musica. Il risultato viene messo da parte in `data\tokens`, quindi si calcola una volta sola.
+2. Al modello viene mostrato ciò che vedrebbe durante una generazione (descrizione, testo, piano con BPM e tonalità) e gli si chiede di prevedere i token della canzone vera. A ogni errore il LoRA viene corretto un po'.
+3. Ogni tot epoche viene salvato un LoRA (`lora-eNN.safetensors`) e misurato l'andamento.
+
+Nel grafico, **Brani studiati** è l'errore sulle canzoni del training; **Brani mai studiati** è l'errore sulle canzoni di verifica. Se il primo scende e il secondo risale, il modello sta imparando le canzoni a memoria: meglio usare un LoRA di un'epoca precedente. Il giudizio finale va comunque dato a orecchio.
+
+Il file del LoRA ha lo stesso formato di quello pubblicato da HoppouAI (chiavi `<strato>/<modulo>/A|B`, rank e alpha nei metadati).
+
+## Limiti da conoscere
+
+- **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa il *WannabeTokenizer V3* della comunità, che lo imita. I token che produce sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
+- **Canzoni lunghe.** Con 24 GB entrano circa 5 minuti di canzone; il resto del brano viene ignorato. Con meno memoria il limite scende.
+- **Un training alla volta.**
+- **Cancellare un modello creato.** Le sue cartelle `dit` e `decoder` sono collegamenti al modello originale. Cancella la cartella da Esplora file, che rimuove solo i collegamenti; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
+
+## Licenze e uso corretto
+
+**Questo programma** è distribuito con licenza [Apache 2.0](LICENSE). Vedi [NOTICE](NOTICE) e [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). La licenza riguarda solo il programma. Ciò che alleni, e su cosa, segue altre regole:
+
+- **Il modello.** [ACE Music](https://acemusic.ai) v1 Flash ha la *ACE Music v1 Flash Community License Agreement*. Ogni LoRA e ogni modello fuso creato qui è un "Model Derivative" secondo quell'accordo, quindi ne segue le condizioni, qualunque sia la licenza di questo programma. I punti che contano di più per i LoRA:
+  - Se condividi un LoRA o un modello fuso, allega l'accordo, indica cosa hai modificato e dichiara che è basato su ACE Music v1 Flash con un link ad acemusic.ai. Ogni cartella creata dal programma contiene già l'accordo, un file `NOTICE` e un `README.md` che dice cosa è stato modificato.
+  - Le regole d'uso vietano di imitare voce, nome o immagine di un cantante o artista reale e riconoscibile senza il suo consenso (per un artista scomparso, il consenso di chi ne detiene i diritti) e di violare i diritti altrui. Un LoRA allenato per suonare come un artista preciso richiede quel consenso.
+  - L'uso commerciale è permesso entro certi limiti (una soglia di fatturato e una licenza separata per i servizi di generazione musicale). Leggi l'accordo nella cartella del modello: questo riassunto non è una consulenza legale.
+- **Il tokenizer.** WannabeTokenizer V3 (`ManyOtherFunctions/Yue2-WannabeTokenizer` su Hugging Face) viene scaricato a una revisione fissa quando premi il pulsante; non è incluso qui. La sua pagina non indica una licenza. Si basa su YuE2, i cui pesi hanno licenza **CC BY-NC 4.0**: consideralo non commerciale. Se questo si estenda a un LoRA allenato sui suoi token non è stabilito; per un uso commerciale, dai per scontato che possa.
+- **Le tue canzoni.** Allena solo su musica che hai il diritto di usare in questo modo.
+
+## Struttura della cartella
+
+```
+Install.bat, Start.bat   avvio
+backend\                  server locale e training (Python)
+frontend\                 interfaccia (React); la versione pronta è in frontend\dist
+vendor\WannabeTokenizer   tokenizer audio (scaricato dal programma)
+data\tokens               token delle canzoni già convertite
+data\runs\<nome>          un training: config.json, progress.jsonl, lora-*.safetensors, models\
+```
+
+Il programma ascolta solo su `127.0.0.1` (non è raggiungibile da altri computer). Per ricostruire l'interfaccia dopo una modifica: `cd frontend`, poi `npm install` e `npm run build`.

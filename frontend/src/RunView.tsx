@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react'
+import { get, post, num, minutes, stateLabel } from './api'
+import { t, tr } from './i18n'
+import LossChart from './LossChart'
+
+export default function RunView({ name, refresh, results }: { name: string, refresh: () => void, results?: boolean }) {
+  const [run, setRun] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [strength, setStrength] = useState<Record<string, string>>({})
+  const [stopping, setStopping] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    const load = async () => { try { const r = await get('/api/run?name=' + encodeURIComponent(name)); if (alive) setRun(r) } catch (e: any) { if (alive) setError(tr(e.message)) } }
+    setRun(null); setError(''); setStopping(false); load()
+    const timer = setInterval(load, 2000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [name])
+
+  if (error && !run) return <div className="banner bad">{error}</div>
+  if (!run) return <p className="soft">{t('Loading…', 'Carico…')}</p>
+  const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); refresh() } catch (e: any) { setError(tr(e.message)) } }
+  const STAGES: Record<string, string> = {
+    tokens: t('Converting the songs to tokens', 'Converto le canzoni in token'), tokenizer: t('Loading the audio tokenizer', 'Carico il tokenizer audio'),
+    model: t('Loading the Flash model', 'Carico il modello di Flash'), training: t('Training in progress', 'Training in corso'),
+  }
+  const [label, tone] = stateLabel(run.state)
+  const c = run.config, s = run.step, live = run.state === 'running'
+  const stage = run.stage?.stage
+  const tok = run.tokenized?.[0]
+  const first = run.vals[0], last = run.vals[run.vals.length - 1]
+  const vram = run.gpu?.vram_gb
+  const merging = (file: string) => run.merges.find((m: any) => m.checkpoint === file && m.state === 'running')
+  const epoch = (e: number) => num(e, e % 1 ? 1 : 0)
+
+  return (
+    <>
+      {error && <div className="banner bad">{error}</div>}
+      <section className="card">
+        <h2>{run.name} <span className={'pill ' + tone}>{label}</span></h2>
+        <p className="soft">{run.songs.train === 1 ? t('1 song trained on', '1 canzone studiata') : t(`${run.songs.train} songs trained on`, `${run.songs.train} canzoni studiate`)}{run.songs.held ? t(` · ${run.songs.held} for validation`, ` · ${run.songs.held} di verifica`) : ''} · rank {c.rank} · {num(c.epochs)} {t('epochs', 'epoche')} · {t('learning rate', 'velocità di apprendimento')} {c.lr}
+          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)}</p>
+
+        {live && <>
+          <p className="stage">{STAGES[stage] || t('Preparing', 'Preparazione')}{stopping ? t(' · stop requested, saving and closing…', ' · arresto richiesto, salvo e chiudo…') : ''}</p>
+          {stage !== 'training' && tok && <><div className="bar"><i style={{ width: `${100 * tok.i / tok.n}%` }} /></div>
+            <p className="soft">{t(`Song ${tok.i} of ${tok.n}`, `Canzone ${tok.i} di ${tok.n}`)}: {tok.name}</p></>}
+          {stage === 'training' && s && <>
+            <div className="bar"><i style={{ width: `${100 * s.step / s.total}%` }} /></div>
+            <p className="soft">{t(`Step ${num(s.step)} of ${num(s.total)} · epoch ${num(s.epoch, 1)} · about ${minutes(s.eta_min)} left · ${num(s.tok_s)} tokens per second · memory in use ${num(s.reserved_gb, 1)} GB${vram ? ` of ${num(vram, 1)}` : ''}`,
+              `Passo ${num(s.step)} di ${num(s.total)} · epoca ${num(s.epoch, 1)} · mancano circa ${minutes(s.eta_min)} · ${num(s.tok_s)} token al secondo · memoria usata ${num(s.reserved_gb, 1)} GB${vram ? ` su ${num(vram, 1)}` : ''}`)}</p>
+            {vram && s.reserved_gb > vram && <p className="warn-text">{t('The memory needed is more than the card has: training slows down a lot. Stop it and start again with a lower maximum length.',
+              'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con una lunghezza massima più bassa.')}</p>}
+          </>}
+          {stage === 'training' && !s && <p className="soft">{t('First check in progress, then the training steps begin…', 'Prima verifica in corso, poi partono i passi di training…')}</p>}
+          <div className="row">
+            <button disabled={stopping} onClick={() => { setStopping(true); act(() => post('/api/train/stop', {})) }}>{t('Stop and save', 'Ferma e salva')}</button>
+            <button className="danger" onClick={() => { if (confirm(t('Stop right now? Progress made since the last save is lost.', 'Fermare subito? Lo stato raggiunto dopo l\'ultimo salvataggio va perso.'))) act(() => post('/api/train/stop', { force: true })) }}>{t('Stop now', 'Ferma subito')}</button>
+          </div>
+        </>}
+        {run.state === 'done' && <p>{t(`Training completed in ${minutes(run.minutes)}.`, `Training completato in ${minutes(run.minutes)}.`)}</p>}
+        {run.message && <p>{tr(run.message)}</p>}
+        {run.error && <div className="banner bad">{tr(run.error)}</div>}
+        {run.state === 'interrupted' && <p className="warn-text">{t('The training ended without finishing (program closed, or stopped at once). The LoRAs already saved can still be used.',
+          'Il training si è interrotto senza concludere (programma chiuso o arresto immediato). I LoRA già salvati restano utilizzabili.')}</p>}
+        {run.skipped.length > 0 && <details open><summary>{t(`${run.skipped.length} songs skipped`, `${run.skipped.length} canzoni saltate`)}</summary>
+          <ul className="problems">{run.skipped.map((k: any, i: number) => <li key={i}><b>{k.name}</b>: {tr(k.reason)}</li>)}</ul></details>}
+      </section>
+
+      <section className="card">
+        <h2>{t('How it is learning', 'Come sta imparando')}</h2>
+        {first && last && <div className="facts">
+          <div className="fact"><span>{t('Trained songs', 'Brani studiati')}</span><b>{num(first.train, 2)} → {num(last.train, 2)}</b></div>
+          {last.held != null && <div className="fact"><span>{t('Held-out songs', 'Brani mai studiati')}</span><b>{num(first.held, 2)} → {num(last.held, 2)}</b></div>}
+        </div>}
+        <LossChart steps={run.steps || []} vals={run.vals} />
+        <p className="soft">{t('The number is how "surprised" the model is by the music: the lower it is, the more natural the music seems to it. If "trained songs" keeps falling while "held-out songs" stops falling or rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick.',
+          'Il numero dice quanto il modello "si sorprende" davanti alla musica: più è basso, più la trova naturale. Se "brani studiati" scende ma "brani mai studiati" smette di scendere o risale, il modello sta imparando le canzoni a memoria: conviene usare un LoRA di un\'epoca precedente.')}</p>
+        {run.vals.length > 0 && <details><summary>{t('Table of the checks', 'Tabella delle verifiche')}</summary>
+          <table className="plain"><thead><tr><th>{t('Epoch', 'Epoca')}</th><th className="r">{t('Trained songs', 'Brani studiati')}</th>{last.held != null && <th className="r">{t('Held-out songs', 'Brani mai studiati')}</th>}</tr></thead>
+            <tbody>{run.vals.map((v: any) => <tr key={v.step}><td>{epoch(v.epoch)}</td><td className="r">{num(v.train, 3)}</td>{last.held != null && <td className="r">{v.held != null ? num(v.held, 3) : '—'}</td>}</tr>)}</tbody></table>
+        </details>}
+      </section>
+
+      {(results || run.checkpoints.length > 0) && <section className="card">
+        <h2>{t('Saved LoRAs', 'LoRA salvati')}</h2>
+        {!run.checkpoints.length && <p className="soft">{t('Nothing saved yet.', 'Ancora nessun salvataggio.')}</p>}
+        {run.checkpoints.length > 0 && <>
+          <p className="soft">{t('Each row is the LoRA at one point of the training. "Build model" makes a complete Flash folder with that LoRA merged in, ready to generate with (about 4 GB). Strength 1 is the LoRA as trained; higher values push its effect, lower values soften it.',
+            'Ogni riga è il LoRA a un certo punto del training. "Crea modello" produce una cartella completa di Flash con quel LoRA fuso dentro, pronta da usare per generare (circa 4 GB). L\'intensità 1 è il LoRA così com\'è; valori più alti ne accentuano l\'effetto, più bassi lo attenuano.')}</p>
+          <table className="plain checkpoints"><thead><tr><th>LoRA</th><th className="r">{t('Epoch', 'Epoca')}</th><th>{t('Strength', 'Intensità')}</th><th></th></tr></thead>
+            <tbody>{run.checkpoints.map((k: any) => <tr key={k.file}>
+              <td><code>{k.file}</code></td><td className="r">{epoch(k.epoch)}</td>
+              <td><input className="tiny" type="number" min={0.1} max={3} step={0.1} value={strength[k.file] ?? '1'} aria-label={t('Strength for ', 'Intensità per ') + k.file}
+                onChange={e => setStrength({ ...strength, [k.file]: e.target.value })} /></td>
+              <td><button disabled={!!merging(k.file)} onClick={() => act(() => post('/api/merge', { run: run.name, checkpoint: k.file, strength: Number(strength[k.file] ?? 1) || 1 }))}>
+                {merging(k.file) ? t('Building the model…', 'Creo il modello…') : t('Build model', 'Crea modello')}</button></td>
+            </tr>)}</tbody></table>
+        </>}
+        {run.merges.filter((m: any) => m.state === 'error').map((m: any, i: number) => <div key={i} className="banner bad">{t('Model not built', 'Modello non creato')} ({m.checkpoint}): {m.error}</div>)}
+        {run.merged.length > 0 && <>
+          <h3>{t('Models ready', 'Modelli pronti')}</h3>
+          <ul className="models">{run.merged.map((m: any) => <li key={m.folder}>
+            <div><b>{m.checkpoint}</b> · {t('strength', 'intensità')} {num(m.strength, 1)}<br /><code>{m.folder}</code></div>
+            <button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>
+          </li>)}</ul>
+          <p className="soft">{t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>lm</code> holds the merged LoRA; <code>dit</code> and <code>decoder</code> are links to the originals.</>,
+            <>Per generare con il LoRA, indica una di queste cartelle come cartella dei modelli al programma che usi con Flash (per il motore ufficiale: <code>acemusic serve --models "cartella"</code>). Dentro, <code>lm</code> contiene il LoRA fuso; <code>dit</code> e <code>decoder</code> sono collegamenti agli originali.</>)}</p>
+        </>}
+        <div className="row"><button onClick={() => post('/api/open', { path: run.folder })}>{t('Open the training folder', 'Apri la cartella del training')}</button></div>
+      </section>}
+
+      {run.log && <section className="card"><details><summary>{t('Technical messages', 'Messaggi tecnici')}</summary><pre className="log">{run.log}</pre></details></section>}
+    </>
+  )
+}

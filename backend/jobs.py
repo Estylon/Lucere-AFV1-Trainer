@@ -1,0 +1,135 @@
+"""Runs: one folder per training under data/runs, a worker process for the one in progress, and merges."""
+import json, os, re, subprocess, sys, threading, time
+from pathlib import Path
+
+from . import paths
+
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+_worker = None           # (Popen, run name)
+_merges = {}             # (run, checkpoint, strength) -> dict(state, error, folder)
+
+
+def safe_name(text):
+    return re.sub(r'[^A-Za-z0-9_.-]+', '-', str(text)).strip('-.')[:60] or 'training'
+
+
+def running():
+    return _worker[1] if _worker is not None and _worker[0].poll() is None else None
+
+
+def start(config):
+    """Create the run folder and start the worker. Returns the run's name."""
+    global _worker
+    if running():
+        raise ValueError('A training is already running')
+    name = safe_name(config.get('name') or 'training')
+    folder = paths.RUNS / name
+    n = 2
+    while folder.exists():
+        folder = paths.RUNS / f'{name}-{n}'; n += 1
+    folder.mkdir(parents=True)
+    config = dict(config, name=folder.name)
+    (folder / 'config.json').write_text(json.dumps(config, indent=1, ensure_ascii=False), encoding='utf-8')
+    env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', PYTHONUTF8='1', PYTHONIOENCODING='utf-8',
+               HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false')
+    proc = subprocess.Popen([sys.executable, '-u', '-m', 'backend.train', str(folder)], cwd=str(paths.ROOT), env=env,
+                            stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+    _worker = (proc, folder.name)
+    return folder.name
+
+
+def stop(force=False):
+    """Ask the worker to save and stop; with force, end the process now."""
+    if not running():
+        return
+    proc, name = _worker
+    if force:
+        subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW) if os.name == 'nt' else proc.kill()
+    else:
+        (paths.RUNS / name / 'stop').write_text('stop', encoding='utf-8')
+
+
+def events(folder):
+    out = []
+    f = Path(folder) / 'progress.jsonl'
+    if f.is_file():
+        for line in f.read_text(encoding='utf-8', errors='replace').splitlines():
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                pass
+    return out
+
+
+def summary(folder, detail=False):
+    """What the interface shows for one run, rebuilt from its event log."""
+    folder = Path(folder)
+    try:
+        cfg = json.loads((folder / 'config.json').read_text(encoding='utf-8'))
+    except Exception:
+        return None
+    ev = events(folder)
+    last = lambda kind: next((e for e in reversed(ev) if e['t'] == kind), None)
+    active = running() == folder.name
+    state = 'running' if active else 'done' if last('done') else 'stopped' if last('stopped') else 'error' if last('error') else 'interrupted'
+    stage = last('stage'); step = last('step'); start_ev = last('start')
+    out = dict(name=folder.name, state=state, created=folder.stat().st_ctime, folder=str(folder),
+               config={k: v for k, v in cfg.items() if k != 'songs'},
+               songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs'])),
+               stage=stage, step=step, gpu=start_ev, error=(last('error') or {}).get('message'), message=(last('stopped') or {}).get('message'),
+               minutes=(last('done') or {}).get('minutes'),
+               checkpoints=[dict(file=e['file'], epoch=e['epoch'], step=e['step']) for e in ev if e['t'] == 'saved' and (folder / e['file']).is_file()],
+               vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held') if k in e} for e in ev if e['t'] == 'val'],
+               skipped=[dict(name=e['name'], reason=e['reason']) for e in ev if e['t'] == 'skip'],
+               tokenized=[e for e in ev if e['t'] == 'tokenize'][-1:] or None,
+               merged=merged(folder))
+    if detail:
+        out['steps'] = [dict(step=e['step'], epoch=e['epoch'], loss=e['loss']) for e in ev if e['t'] == 'step']
+        log = folder / 'log.txt'
+        text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
+        out['log'] = '\n'.join(l for l in text.splitlines() if not l.startswith('{"t"'))[-4000:]
+    return out
+
+
+def all_runs():
+    if not paths.RUNS.exists():
+        return []
+    runs = [summary(f) for f in paths.RUNS.iterdir() if f.is_dir()]
+    return sorted([r for r in runs if r], key=lambda r: r['created'], reverse=True)
+
+
+# ---------------------------------------------------------------- merged models
+def merged(folder):
+    out = []
+    root = Path(folder) / 'models'
+    for f in sorted(root.iterdir()) if root.exists() else []:
+        if (f / 'lm' / 'model.safetensors').is_file() and (f / 'info.json').is_file():
+            out.append(dict(json.loads((f / 'info.json').read_text(encoding='utf-8')), folder=str(f)))
+    return out
+
+
+def merge_state(run):
+    return [dict(checkpoint=k[1], strength=k[2], **v) for k, v in _merges.items() if k[0] == run]
+
+
+def merge(run, checkpoint, strength, model_dir):
+    folder = paths.RUNS / safe_name(run)
+    source = folder / Path(checkpoint).name
+    if not source.is_file():
+        raise ValueError('Checkpoint not found')
+    strength = float(strength)
+    key = (folder.name, source.name, strength)
+    if _merges.get(key, {}).get('state') == 'running':
+        return
+    out = folder / 'models' / f'{source.stem}-x{strength:g}'
+    _merges[key] = dict(state='running', error=None, folder=str(out))
+
+    def work():
+        code = ('import sys,json;from pathlib import Path;from backend import lora;'
+                'n=lora.merge(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4]));'
+                'Path(sys.argv[3],"info.json").write_text(json.dumps(dict(checkpoint=Path(sys.argv[2]).name,strength=float(sys.argv[4]),weights=n)))')
+        r = subprocess.run([sys.executable, '-c', code, str(model_dir), str(source), str(out), str(strength)], cwd=str(paths.ROOT),
+                           capture_output=True, text=True, creationflags=NO_WINDOW)
+        _merges[key] = dict(state='done' if r.returncode == 0 else 'error', error=None if r.returncode == 0 else (r.stderr or r.stdout)[-500:], folder=str(out))
+
+    threading.Thread(target=work, daemon=True).start()

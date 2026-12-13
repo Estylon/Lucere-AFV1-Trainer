@@ -1,0 +1,235 @@
+"""The training worker: one process per run, started by the server.
+
+  python -m backend.train <run folder>
+
+Reads <run folder>/config.json, turns the songs into tokens (cached), trains a LoRA on Flash's language
+model and writes checkpoints lora-eNN.safetensors into the run folder. Everything the interface shows
+comes from <run folder>/progress.jsonl, one JSON event per line. A file named "stop" in the run folder
+asks for a clean stop: the current state is saved as a checkpoint first.
+"""
+import json, math, random, re, sys, time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from . import flash_lm, lora, tokens
+
+KINDS = ('plan', 'music', 'end')
+
+
+class Run:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.cfg = json.loads((self.folder / 'config.json').read_text(encoding='utf-8'))
+        self.log = open(self.folder / 'progress.jsonl', 'a', encoding='utf-8')
+
+    def emit(self, kind, **data):
+        line = json.dumps(dict(t=kind, time=round(time.time(), 1), **data), ensure_ascii=False)
+        self.log.write(line + '\n'); self.log.flush()
+        print(line, flush=True)
+
+    def stop_requested(self):
+        return (self.folder / 'stop').exists()
+
+
+def short_caption(caption, rng):
+    parts = re.split(r'(?<=[.!?])\s+', caption.strip())
+    return ' '.join(parts[:1 if len(parts) < 3 or rng.random() < 0.6 else 2])
+
+
+def encode(tok, first_code, song, codes, trigger, mode, rng):
+    """Token ids of one training example and, per token, what it is: 'prompt' (not learned), 'plan', 'music', 'end'.
+
+    mode: 'full' = the whole description; 'short' = its first sentence or two; 'nocap' = no description at all.
+    Seeing all three makes the LoRA work with long prompts, short prompts and no style prompt.
+    """
+    if mode == 'nocap':
+        chat = flash_lm.chat_prompt('', song['lyrics'])
+        plan = flash_lm.plan_text(song, len(codes), with_caption=False)
+    else:
+        caption = short_caption(song['caption'], rng) if mode == 'short' else song['caption']
+        chat = flash_lm.chat_prompt(trigger + caption, song['lyrics'])
+        plan = flash_lm.plan_text(song, len(codes))
+    enc = tok(chat + plan + '\n\n', add_special_tokens=False, return_offsets_mapping=True)
+    kinds = ['plan' if len(chat) <= start < len(chat) + len(plan) else 'prompt' for start, _ in enc['offset_mapping']]
+    ids = enc['input_ids'] + [first_code + int(c) for c in codes] + [tok.convert_tokens_to_ids('<|im_end|>')]
+    return ids, kinds + ['music'] * len(codes) + ['end']
+
+
+def loss_parts(model, ids, kinds, backward=False, chunk=1024):
+    """Cross entropy per kind of token. The 280,000-wide output layer runs in chunks on a detached hidden state,
+    so its memory does not grow with the song's length."""
+    x = torch.tensor([ids], device='cuda')
+    with torch.autocast('cuda', dtype=torch.bfloat16):
+        # no generation cache: with one, a layer recomputed under checkpointing would differ from its first run
+        h = model.model(input_ids=x, use_cache=False).last_hidden_state
+    hd = h.detach().requires_grad_(True) if backward else h
+    kid = torch.tensor([KINDS.index(k) if k in KINDS else -1 for k in kinds], device='cuda')
+    n = int((kid[1:] >= 0).sum())
+    sums = torch.zeros(len(KINDS), device='cuda'); counts = torch.zeros(len(KINDS), device='cuda')
+    for s in range(0, len(ids) - 1, chunk):
+        tgt = x[0, s + 1:s + 1 + chunk]; k = kid[s + 1:s + 1 + chunk]
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            logits = model.lm_head(hd[0, s:s + len(tgt)])
+        l = F.cross_entropy(logits.float(), tgt, reduction='none')
+        keep = k >= 0
+        if backward and bool(keep.any()):
+            (l[keep].sum() / n).backward()
+        with torch.no_grad():
+            sums.index_add_(0, k[keep], l[keep].detach()); counts.index_add_(0, k[keep], torch.ones_like(l[keep]))
+    if backward:
+        h.backward(hd.grad)
+    model.loop_injection.write = None
+    return {name: float(sums[i] / counts[i]) for i, name in enumerate(KINDS) if counts[i] > 0}
+
+
+def prepare(run, songs):
+    """Tokens for every song; the tokenizer is loaded only if some song is not in the cache yet."""
+    tokenizer = None
+    out = []
+    for i, song in enumerate(songs, 1):
+        try:
+            if tokens.cached(song['path']) is None and tokenizer is None:
+                run.emit('stage', stage='tokenizer', message='Loading the audio tokenizer')
+                tokenizer = tokens.load_tokenizer('cuda')
+            codes, head, tail = tokens.song_tokens(tokenizer, song['path'])
+            out.append(codes)
+            run.emit('tokenize', i=i, n=len(songs), name=song['name'], tokens=int(len(codes)), seconds=round(len(codes) / 25))
+        except Exception as error:
+            out.append(None)
+            run.emit('skip', name=song['name'], reason=f'audio not converted to tokens: {error}')
+        if run.stop_requested():
+            break
+    del tokenizer
+    torch.cuda.empty_cache()
+    return out
+
+
+def main(folder):
+    run = Run(folder)
+    cfg = run.cfg
+    try:
+        if not torch.cuda.is_available():
+            raise RuntimeError('No NVIDIA graphics card available to PyTorch')
+        torch.manual_seed(cfg.get('seed', 7)); rng = random.Random(cfg.get('seed', 7))
+        gpu = torch.cuda.get_device_properties(0)
+        run.emit('start', gpu=gpu.name, vram_gb=round(gpu.total_memory / 2**30, 1), songs=len(cfg['songs']))
+
+        run.emit('stage', stage='tokens', message='Converting songs to tokens')
+        all_codes = prepare(run, cfg['songs'])
+        for s, c in zip(cfg['songs'], all_codes):
+            if c is not None and len(c) < 250:
+                run.emit('skip', name=s['name'], reason='under 10 seconds of sound once the silence is removed')
+        data = [(s, c) for s, c in zip(cfg['songs'], all_codes) if c is not None and len(c) >= 250]
+        train = [(s, c) for s, c in data if s.get('role') != 'held']
+        held = [(s, c) for s, c in data if s.get('role') == 'held']
+        if not train:
+            raise RuntimeError('No usable song for training')
+        if run.stop_requested():
+            run.emit('stopped', message='Stopped before training began'); return
+
+        run.emit('stage', stage='model', message='Loading the Flash model')
+        tok, model, layout = flash_lm.load_lm(Path(cfg['model_dir']) / 'lm', 'cuda', torch.bfloat16)
+        first_code = flash_lm.music_token_range(tok)
+        params = lora.add_lora(model, layout, cfg['rank'], cfg['alpha'], cfg['dropout'])
+        trigger = (cfg.get('trigger') or '').strip()
+        trigger = trigger + ', ' if trigger else ''
+        limit = int(cfg['max_tokens'])
+
+        def example(song, codes, mode):
+            ids, kinds = encode(tok, first_code, song, codes, trigger, mode, rng)
+            return ids[:limit], kinds[:limit]        # only songs longer than the card can hold lose their tail
+
+        accum = max(1, int(cfg.get('accum', 1)))
+        total = math.ceil(len(train) * cfg['epochs'] / accum)
+        warmup = max(3, round(total * 0.05))
+        opt = torch.optim.AdamW(params.values(), lr=cfg['lr'], betas=(0.9, 0.99), weight_decay=0.01)
+        sched = torch.optim.lr_scheduler.LambdaLR(
+            opt, lambda s: min(1.0, (s + 1) / warmup) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, s / total)))))
+        check = {'train': [example(s, c, 'full') for s, c in train[:3]]}
+        if held:
+            check['held'] = [example(s, c, 'full') for s, c in held]
+        cut = sum(len(c) + 1200 > limit for _, c in train)
+
+        @torch.no_grad()
+        def verify(step, epoch):
+            lora.set_training(model, False)
+            out = {}
+            for name, rows in check.items():
+                torch.cuda.empty_cache()
+                out[name] = round(float(np.mean([loss_parts(model, ids, kinds)['music'] for ids, kinds in rows])), 4)
+            lora.set_training(model, True)
+            torch.cuda.empty_cache()
+            run.emit('val', step=step, epoch=round(epoch, 2), **out)
+
+        def save(epoch, step, name=None):
+            name = name or f'lora-e{int(round(epoch)):02d}.safetensors'
+            lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
+                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash'))
+            run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
+
+        run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),
+                 parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), truncated=cut, warmup=warmup)
+        model.eval(); lora.set_training(model, True)
+        verify(0, 0)
+        step = seen = done_tokens = 0; t0 = time.time(); recent = []
+        next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
+        stopped = False
+        while step < total and not stopped:
+            order = train[:]; rng.shuffle(order)
+            fitted = 0
+            for song, codes in order:
+                r = rng.random(); mode = 'full' if r < 0.6 else 'short' if r < 0.85 else 'nocap'
+                ids, kinds = example(song, codes, mode)
+                torch.cuda.empty_cache()   # cached blocks of other sizes would push the next song into slow shared memory
+                try:
+                    res = loss_parts(model, ids, kinds, backward=True)
+                except torch.OutOfMemoryError:
+                    model.loop_injection.write = None; opt.zero_grad(set_to_none=True); torch.cuda.empty_cache()
+                    seen -= seen % accum
+                    run.emit('skip', name=song['name'], reason=f'not enough graphics memory for {len(ids)} tokens: lower the maximum length')
+                    continue
+                done_tokens += len(ids); seen += 1; fitted += 1; recent.append(res['music'])
+                if seen % accum == 0:
+                    for p in params.values():
+                        if p.grad is not None:
+                            p.grad.div_(accum)
+                    torch.nn.utils.clip_grad_norm_(params.values(), 1.0)
+                    opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
+                    epoch = seen / len(train); el = time.time() - t0
+                    run.emit('step', step=step, total=total, epoch=round(epoch, 2), loss=round(float(np.mean(recent)), 4),
+                             tok_s=round(done_tokens / el), peak_gb=round(torch.cuda.max_memory_allocated() / 2**30, 1),
+                             reserved_gb=round(torch.cuda.max_memory_reserved() / 2**30, 1), eta_min=round((total - step) * el / step / 60, 1),
+                             lr=sched.get_last_lr()[0])
+                    recent = []
+                    if epoch >= next_val or step == total:
+                        verify(step, epoch)
+                        while next_val <= epoch:
+                            next_val += float(cfg['val_every'])
+                    if epoch >= next_save or step == total:
+                        save(epoch, step)
+                        while next_save <= epoch:
+                            next_save += float(cfg['save_every'])
+                    if step >= total:
+                        break
+                if run.stop_requested():
+                    stopped = True
+                    break
+            if not fitted and not stopped and step < total:
+                raise RuntimeError('No song fits in the graphics memory: lower the maximum length')
+        if stopped:
+            save(seen / len(train), step, 'lora-stopped.safetensors')
+            run.emit('stopped', message='Training stopped: the state reached is saved in lora-stopped.safetensors')
+        else:
+            run.emit('done', minutes=round((time.time() - t0) / 60, 1))
+    except Exception as error:
+        import traceback
+        traceback.print_exc()
+        run.emit('error', message=f'{type(error).__name__}: {error}')
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

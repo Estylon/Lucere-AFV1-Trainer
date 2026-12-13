@@ -1,0 +1,24 @@
+Lucere AFV1 Trainer
+Copyright 2026 Lucere
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It works with ACE Music v1 Flash (https://acemusic.ai), which is not included.
+ACE Music v1 Flash is licensed under the ACE Music v1 Flash Community License
+Agreement, Copyright © 2026 TimeDomain, Inc. All Rights Reserved. Models built
+with this program are Model Derivatives under that agreement.
+
+backend/flash_lm.py rebuilds the looped language-model runtime and the prompt
+format of the ACE Music v1 Flash source code, which its authors license under
+the Apache License, Version 2.0.
+
+The LoRA file layout and the training recipe follow the
+ACE-Music-v1-Flash-LM-HoppouAI-LoRA release by HoppouAI.
+
+The audio tokenizer the program downloads on request is WannabeTokenizer V3
+(ManyOtherFunctions/Yue2-WannabeTokenizer on Hugging Face). It is not included
+and is subject to its own terms.
+
+frontend/dist contains React, React DOM and Scheduler, Copyright (c) Meta
+Platforms, Inc. and affiliates, under the MIT License (see
+THIRD_PARTY_NOTICES.md).

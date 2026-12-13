@@ -1,0 +1,44 @@
+// English is the default language; Italian is selectable. Interface strings are written inline as t(english, italian).
+export type Lang = 'en' | 'it'
+
+let current: Lang = (() => { try { return localStorage.getItem('lucere-lang') === 'it' ? 'it' : 'en' } catch { return 'en' } })()
+
+export const lang = () => current
+export function setLang(l: Lang) { current = l; try { localStorage.setItem('lucere-lang', l) } catch { /* private mode */ } document.documentElement.lang = l }
+export function t<T>(en: T, it: T): T { return current === 'it' ? it : en }
+export const locale = () => (current === 'it' ? 'it-IT' : 'en-US')
+
+// Messages written by the Python side are English; these are their Italian forms.
+const BACKEND: [RegExp, string][] = [
+  [/^The \.json file cannot be read: (.*)$/s, 'Il file .json non si legge: $1'],
+  [/^No \.json file with caption and lyrics$/, 'Manca il file .json con descrizione e testo'],
+  [/^The audio cannot be read: (.*)$/s, "L'audio non si legge: $1"],
+  [/^The \.json has no caption$/, 'Nel .json manca la descrizione ("caption")'],
+  [/^No lyrics: treated as instrumental$/, 'Senza testo: trattata come strumentale'],
+  [/^Too short \(under 20 seconds\)$/, 'Troppo corta (meno di 20 secondi)'],
+  [/^The folder does not exist$/, 'La cartella non esiste'],
+  [/^Missing folder (\S+) \(only needed.*$/, 'Manca la cartella $1 (serve solo per creare il modello finale con il LoRA)'],
+  [/^Missing (.+)$/, 'Manca $1'],
+  [/^Choose the model folder$/, 'Scegli la cartella del modello'],
+  [/^A training is already running$/, "C'è già un training in corso"],
+  [/^Checkpoint not found$/, 'LoRA salvato non trovato'],
+  [/^The Flash model folder is not valid$/, 'La cartella del modello di Flash non è valida'],
+  [/^The audio tokenizer is not installed yet$/, 'Il tokenizer audio non è ancora installato'],
+  [/^PyTorch cannot see an NVIDIA graphics card$/, 'PyTorch non vede una scheda video NVIDIA'],
+  [/^No usable song to train on$/, 'Nessuna canzone utilizzabile da studiare'],
+  [/^Training not found$/, 'Training non trovato'],
+  [/^audio not converted to tokens: (.*)$/s, 'audio non convertito in token: $1'],
+  [/^not enough graphics memory for (\d+) tokens: lower the maximum length$/, 'memoria della scheda insufficiente per $1 token: abbassa la lunghezza massima'],
+  [/^under 10 seconds of sound once the silence is removed$/, 'meno di 10 secondi di suono, tolto il silenzio'],
+  [/^(\w+Error: )?No song fits in the graphics memory: lower the maximum length$/, 'Nessuna canzone entra nella memoria della scheda: abbassa la lunghezza massima'],
+  [/^(\w+Error: )?No usable song for training$/, 'Nessuna canzone utilizzabile per il training'],
+  [/^(\w+Error: )?No NVIDIA graphics card available to PyTorch$/, 'Nessuna scheda video NVIDIA disponibile per PyTorch'],
+  [/^Stopped before training began$/, 'Fermato prima di iniziare il training'],
+  [/^Training stopped: the state reached is saved in (\S+)$/, 'Training fermato: lo stato raggiunto è salvato in $1'],
+]
+
+export function tr(message: string): string {
+  if (current !== 'it' || !message) return message
+  for (const [pattern, italian] of BACKEND) if (pattern.test(message)) return message.replace(pattern, italian)
+  return message
+}

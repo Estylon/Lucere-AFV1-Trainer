@@ -1,0 +1,156 @@
+"""The local server behind the interface: JSON API on 127.0.0.1 plus the built React page."""
+import json, mimetypes, sys, time
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs, unquote
+
+from . import dataset, flash_lm, jobs, paths, system, tokens
+
+DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=5, val_every=2, seed=7)
+
+
+def model_state():
+    folder = paths.load_settings().get('model_dir') or ''
+    return dict(path=folder, problems=flash_lm.check_model_dir(folder) if folder else ['Choose the model folder'],
+                usable=bool(folder) and not [p for p in flash_lm.check_model_dir(folder) if not p.startswith('Missing folder')])
+
+
+def state():
+    torch = system.torch_info()
+    return dict(system=dict(python=sys.version.split()[0], torch=torch, gpu=system.gpu_now(),
+                            suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb'))),
+                tokenizer=system.tokenizer_state(), model=model_state(), settings=paths.load_settings(), defaults=DEFAULTS,
+                running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
+
+
+def scan(folder):
+    result = dataset.scan(folder)
+    for song in result['songs']:
+        try:
+            song['tokens_ready'] = tokens.cached(song['path']) is not None
+        except OSError:
+            song['tokens_ready'] = False
+        song['lyrics_chars'] = len(song['lyrics'])
+    return result
+
+
+def start_training(body):
+    model = model_state()
+    if not model['usable']:
+        raise ValueError('The Flash model folder is not valid')
+    if not paths.tokenizer_ready():
+        raise ValueError('The audio tokenizer is not installed yet')
+    if not system.torch_info().get('cuda'):
+        raise ValueError('PyTorch cannot see an NVIDIA graphics card')
+    songs = []
+    for item in body.get('songs', []):
+        song = dataset.read_song(item['path'])       # read again here: the page only says which files and which role
+        if song['problems']:
+            continue
+        songs.append(dict({k: song[k] for k in ('name', 'path', 'caption', 'lyrics', 'bpm', 'keyscale', 'timesignature', 'language')},
+                          role='held' if item.get('role') == 'held' else 'train'))
+    if not any(s['role'] == 'train' for s in songs):
+        raise ValueError('No usable song to train on')
+    number = lambda key, kind, low, high: min(high, max(low, kind(body.get(key, DEFAULTS.get(key)))))
+    rank = number('rank', int, 1, 256)
+    config = dict(name=body.get('name') or Path(body.get('dataset_dir') or 'training').name, model_dir=model['path'],
+                  dataset_dir=body.get('dataset_dir'), songs=songs, trigger=str(body.get('trigger') or '').strip()[:40],
+                  rank=rank, alpha=number('alpha', float, 0.1, 512) if body.get('alpha') else float(rank),
+                  dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
+                  accum=number('accum', int, 1, 16), save_every=number('save_every', float, 1, 500), val_every=number('val_every', float, 1, 500),
+                  max_tokens=min(24000, max(1500, int(body.get('max_tokens') or system.suggested_max_tokens(system.torch_info().get('vram_gb'))))),
+                  seed=int(body.get('seed', 7)))
+    return jobs.start(config)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'LucereTrainer'
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, body, kind='application/json'):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def local(self):
+        """Only this machine's own page may talk to the server (a web site open in the browser may not)."""
+        host = (self.headers.get('Host') or '').split(':')[0]
+        return host in ('127.0.0.1', 'localhost')
+
+    def do_GET(self):
+        if not self.local():
+            return self.reply(403, dict(error='forbidden'))
+        url = urlparse(self.path); path = unquote(url.path)
+        try:
+            if path == '/api/state':
+                return self.reply(200, state())
+            if path == '/api/run':
+                name = jobs.safe_name(parse_qs(url.query).get('name', [''])[0])
+                run = jobs.summary(paths.RUNS / name, detail=True)
+                if not run:
+                    return self.reply(404, dict(error='Training not found'))
+                run['merges'] = jobs.merge_state(name)
+                return self.reply(200, run)
+            if path.startswith('/api/'):
+                return self.reply(404, dict(error='not found'))
+        except Exception as error:
+            return self.reply(500, dict(error=str(error)))
+        target = (paths.FRONTEND / path.lstrip('/')).resolve()
+        if paths.FRONTEND.resolve() not in target.parents or not target.is_file():
+            target = paths.FRONTEND / 'index.html'
+        if not target.is_file():
+            return self.reply(200, '<h1>Interface not built</h1><p>frontend/dist is missing. Run npm install and npm run build in the frontend folder.</p>'.encode(), 'text/html; charset=utf-8')
+        kind = mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
+        if target.suffix == '.js':
+            kind = 'text/javascript'
+        self.reply(200, target.read_bytes(), kind + ('; charset=utf-8' if kind.startswith('text/') else ''))
+
+    def do_POST(self):
+        if not self.local() or self.headers.get('X-Lucere-Trainer') != '1':
+            return self.reply(403, dict(error='forbidden'))
+        path = urlparse(self.path).path
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+            if path == '/api/settings':
+                allowed = {k: body[k] for k in ('model_dir', 'dataset_dir', 'trigger', 'form') if k in body}
+                paths.save_settings(allowed)
+                return self.reply(200, dict(settings=paths.load_settings(), model=model_state()))
+            if path == '/api/pick-folder':
+                return self.reply(200, dict(path=system.pick_folder(str(body.get('title') or 'Choose a folder'))))
+            if path == '/api/scan':
+                return self.reply(200, scan(body['folder']))
+            if path == '/api/tokenizer/download':
+                system.download_tokenizer()
+                return self.reply(200, system.tokenizer_state())
+            if path == '/api/system/refresh':
+                return self.reply(200, system.torch_info(refresh=True))
+            if path == '/api/train/start':
+                return self.reply(200, dict(name=start_training(body)))
+            if path == '/api/train/stop':
+                jobs.stop(force=bool(body.get('force')))
+                return self.reply(200, dict(ok=True))
+            if path == '/api/merge':
+                model = model_state()
+                if not model['path'] or [p for p in model['problems'] if not p.startswith('Missing folder')]:
+                    raise ValueError('The Flash model folder is not valid')
+                jobs.merge(body['run'], body['checkpoint'], body.get('strength', 1.0), model['path'])
+                return self.reply(200, dict(ok=True))
+            if path == '/api/open':
+                system.open_folder(body['path'])
+                return self.reply(200, dict(ok=True))
+            self.reply(404, dict(error='not found'))
+        except ValueError as error:
+            self.reply(400, dict(error=str(error)))
+        except Exception as error:
+            self.reply(500, dict(error=f'{type(error).__name__}: {error}'))
+
+
+def serve(port):
+    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
