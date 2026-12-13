@@ -142,6 +142,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('The Flash model folder is not valid')
                 jobs.merge(body['run'], body['checkpoint'], body.get('strength', 1.0), model['path'])
                 return self.reply(200, dict(ok=True))
+            if path == '/api/checkpoint/delete':
+                jobs.delete_checkpoint(body['run'], body['file'])
+                return self.reply(200, dict(ok=True))
+            if path == '/api/model/delete':
+                jobs.delete_model(body['run'], body['name'])
+                return self.reply(200, dict(ok=True))
             if path == '/api/open':
                 system.open_folder(body['path'])
                 return self.reply(200, dict(ok=True))

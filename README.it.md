@@ -27,6 +27,16 @@ Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive*
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia.
 6. **Risultati**: guarda il grafico, scegli un LoRA salvato e premi **Crea modello**. Ottieni una cartella completa di Flash con il LoRA fuso dentro.
 
+### Cosa conservare e cosa si può cancellare
+
+Il risultato di un training è il **file del LoRA** (`lora-eNN.safetensors`): circa 120 MB a rank 32, il doppio a rank 64. È l'unica cosa da conservare.
+
+Il motore non sa caricare un LoRA sopra il modello, quindi per generare si crea un modello con il LoRA fuso dentro. Richiede pochi secondi e circa 4 GB. Un modello creato è usa e getta: cancellalo dalla schermata Risultati quando hai finito e ricrealo quando ti serve. Dalla stessa schermata si cancellano i LoRA salvati che non userai; quello più vicino alla verifica migliore sui brani mai studiati è segnalato.
+
+### Intensità
+
+L'intensità 1 è il LoRA così com'è. Valori più alti ne accentuano l'effetto, ma fanno anche perdere il testo. Nelle nostre prove (un LoRA, due brani, controllati con un riconoscitore vocale) le parole hanno retto fino a circa 1,2, da 1,5 la voce scivolava in vocalizzi senza parole e vicino a 3 le canzoni non venivano generate. Alzala a piccoli passi e ascolta.
+
 ### Usare il modello creato
 
 La cartella creata si trova in `data\runs\<nome>\models\...` e ha la stessa forma del modello originale. Va indicata come cartella dei modelli al programma con cui generi. Per il motore ufficiale:
@@ -81,7 +91,7 @@ Il file del LoRA ha lo stesso formato di quello pubblicato da HoppouAI (chiavi `
 - **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa il *WannabeTokenizer V3* della comunità, che lo imita. I token che produce sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
 - **Canzoni lunghe.** Con 24 GB entrano circa 5 minuti di canzone; il resto del brano viene ignorato. Con meno memoria il limite scende.
 - **Un training alla volta.**
-- **Cancellare un modello creato.** Le sue cartelle `dit` e `decoder` sono collegamenti al modello originale. Cancella la cartella da Esplora file, che rimuove solo i collegamenti; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
+- **Cancellare un modello creato.** Le sue cartelle `dit` e `decoder` sono collegamenti al modello originale. Usa il pulsante **Cancella** nella schermata Risultati, che toglie prima i collegamenti e non tocca mai l'originale. Se cancelli a mano, fallo da Esplora file; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
 
 ## Licenze e uso corretto
 

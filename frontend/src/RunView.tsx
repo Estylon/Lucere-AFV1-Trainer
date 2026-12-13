@@ -32,6 +32,14 @@ export default function RunView({ name, refresh, results }: { name: string, refr
   const vram = run.gpu?.vram_gb
   const merging = (file: string) => run.merges.find((m: any) => m.checkpoint === file && m.state === 'running')
   const epoch = (e: number) => num(e, e % 1 ? 1 : 0)
+  // the saved LoRA closest to the check where the held-out songs scored best: past it the model is memorising
+  const heldVals = run.vals.filter((v: any) => v.held != null)
+  const bestVal = heldVals.length > 1 ? heldVals.reduce((a: any, b: any) => (b.held < a.held ? b : a)) : null
+  const bestFile = bestVal && run.checkpoints.length > 1
+    ? run.checkpoints.reduce((a: any, b: any) => (Math.abs(b.epoch - bestVal.epoch) < Math.abs(a.epoch - bestVal.epoch) ? b : a)).file : null
+  const size = (mb: number) => (mb >= 1000 ? `${num(mb / 1000, 1)} GB` : `${num(mb)} MB`)
+  const loraMb = run.checkpoints.reduce((a: number, k: any) => a + (k.mb || 0), 0)
+  const modelsGb = run.merged.reduce((a: number, m: any) => a + (m.gb || 0), 0)
 
   return (
     <>
@@ -86,23 +94,30 @@ export default function RunView({ name, refresh, results }: { name: string, refr
         <h2>{t('Saved LoRAs', 'LoRA salvati')}</h2>
         {!run.checkpoints.length && <p className="soft">{t('Nothing saved yet.', 'Ancora nessun salvataggio.')}</p>}
         {run.checkpoints.length > 0 && <>
-          <p className="soft">{t('Each row is the LoRA at one point of the training. "Build model" makes a complete Flash folder with that LoRA merged in, ready to generate with (about 4 GB). Strength 1 is the LoRA as trained; higher values push its effect, lower values soften it.',
-            'Ogni riga è il LoRA a un certo punto del training. "Crea modello" produce una cartella completa di Flash con quel LoRA fuso dentro, pronta da usare per generare (circa 4 GB). L\'intensità 1 è il LoRA così com\'è; valori più alti ne accentuano l\'effetto, più bassi lo attenuano.')}</p>
-          <table className="plain checkpoints"><thead><tr><th>LoRA</th><th className="r">{t('Epoch', 'Epoca')}</th><th>{t('Strength', 'Intensità')}</th><th></th></tr></thead>
+          <p className="soft">{t('Each row is the LoRA at one point of the training: a small file, and the only thing you need to keep. The engine cannot load a LoRA on its own, so "Build model" makes a complete Flash folder with that LoRA merged in, ready to generate with. It takes a few seconds and about 4 GB, and you can delete it and build it again whenever you like.',
+            'Ogni riga è il LoRA a un certo punto del training: un file piccolo, ed è l\'unica cosa da conservare. Il motore non sa caricare un LoRA da solo, quindi "Crea modello" produce una cartella completa di Flash con quel LoRA fuso dentro, pronta da usare per generare. Richiede pochi secondi e circa 4 GB, e si può cancellare e ricreare quando vuoi.')}</p>
+          <p className="soft">{t('Strength 1 is the LoRA as trained. Higher values push its effect, but they also make the model drop the lyrics: in our tests the words held up to about 1.2, from 1.5 the voice drifted into wordless singing, and near 3 songs failed to generate. Raise it in small steps and listen.',
+            'L\'intensità 1 è il LoRA così com\'è. Valori più alti ne accentuano l\'effetto, ma fanno anche perdere il testo: nelle nostre prove le parole hanno retto fino a circa 1,2, da 1,5 la voce scivolava in vocalizzi senza parole e vicino a 3 le canzoni non venivano generate. Alzala a piccoli passi e ascolta.')}</p>
+          <table className="plain checkpoints"><thead><tr><th>LoRA</th><th className="r">{t('Epoch', 'Epoca')}</th><th className="r">{t('Size', 'Peso')}</th><th>{t('Strength', 'Intensità')}</th><th></th></tr></thead>
             <tbody>{run.checkpoints.map((k: any) => <tr key={k.file}>
-              <td><code>{k.file}</code></td><td className="r">{epoch(k.epoch)}</td>
-              <td><input className="tiny" type="number" min={0.1} max={3} step={0.1} value={strength[k.file] ?? '1'} aria-label={t('Strength for ', 'Intensità per ') + k.file}
+              <td><code>{k.file}</code>{k.file === bestFile && <> <span className="pill good" title={t('The save closest to the check where the held-out songs scored best', 'Il salvataggio più vicino alla verifica in cui i brani mai studiati sono andati meglio')}>{t('best check', 'verifica migliore')}</span></>}</td>
+              <td className="r">{epoch(k.epoch)}</td><td className="r">{size(k.mb)}</td>
+              <td><input className="tiny" type="number" min={0.1} max={3} step={0.05} value={strength[k.file] ?? '1'} aria-label={t('Strength for ', 'Intensità per ') + k.file}
                 onChange={e => setStrength({ ...strength, [k.file]: e.target.value })} /></td>
               <td><button disabled={!!merging(k.file)} onClick={() => act(() => post('/api/merge', { run: run.name, checkpoint: k.file, strength: Number(strength[k.file] ?? 1) || 1 }))}>
-                {merging(k.file) ? t('Building the model…', 'Creo il modello…') : t('Build model', 'Crea modello')}</button></td>
+                {merging(k.file) ? t('Building the model…', 'Creo il modello…') : t('Build model', 'Crea modello')}</button>
+                {' '}<button className="danger" disabled={!!merging(k.file)} onClick={() => { if (confirm(t(`Delete ${k.file}? It cannot be recovered. Models already built from it keep working.`, `Cancellare ${k.file}? Non si può recuperare. I modelli già creati da questo LoRA continuano a funzionare.`))) act(() => post('/api/checkpoint/delete', { run: run.name, file: k.file })) }}>{t('Delete', 'Cancella')}</button></td>
             </tr>)}</tbody></table>
+          <p className="soft">{t(`On disk: ${size(loraMb)} of LoRA files`, `Su disco: ${size(loraMb)} di file LoRA`)}{run.merged.length > 0 ? t(` · ${num(modelsGb, 1)} GB of built models`, ` · ${num(modelsGb, 1)} GB di modelli creati`) : ''}.
+            {run.checkpoints.length > 1 ? t(' The saves you will not use can be deleted: one LoRA is enough.', ' I salvataggi che non userai si possono cancellare: basta un solo LoRA.') : ''}</p>
         </>}
         {run.merges.filter((m: any) => m.state === 'error').map((m: any, i: number) => <div key={i} className="banner bad">{t('Model not built', 'Modello non creato')} ({m.checkpoint}): {m.error}</div>)}
         {run.merged.length > 0 && <>
           <h3>{t('Models ready', 'Modelli pronti')}</h3>
           <ul className="models">{run.merged.map((m: any) => <li key={m.folder}>
-            <div><b>{m.checkpoint}</b> · {t('strength', 'intensità')} {num(m.strength, 1)}<br /><code>{m.folder}</code></div>
-            <button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>
+            <div><b>{m.checkpoint}</b> · {t('strength', 'intensità')} {num(m.strength, 2)} · {num(m.gb, 1)} GB<br /><code>{m.folder}</code></div>
+            <div className="row"><button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>
+              <button className="danger" onClick={() => { if (confirm(t(`Delete this built model and free ${num(m.gb, 1)} GB? The LoRA file and the original Flash model are not touched; you can build it again in a few seconds.`, `Cancellare questo modello e liberare ${num(m.gb, 1)} GB? Il file del LoRA e il modello originale di Flash non vengono toccati; puoi ricrearlo in pochi secondi.`))) act(() => post('/api/model/delete', { run: run.name, name: m.name })) }}>{t('Delete', 'Cancella')}</button></div>
           </li>)}</ul>
           <p className="soft">{t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>lm</code> holds the merged LoRA; <code>dit</code> and <code>decoder</code> are links to the originals.</>,
             <>Per generare con il LoRA, indica una di queste cartelle come cartella dei modelli al programma che usi con Flash (per il motore ufficiale: <code>acemusic serve --models "cartella"</code>). Dentro, <code>lm</code> contiene il LoRA fuso; <code>dit</code> e <code>decoder</code> sono collegamenti agli originali.</>)}</p>

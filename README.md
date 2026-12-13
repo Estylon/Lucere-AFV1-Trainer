@@ -28,6 +28,16 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 5. **Training**: review the settings (the suggested ones are a good start) and start.
 6. **Results**: look at the chart, pick a saved LoRA and press **Build model**. You get a complete Flash folder with the LoRA merged in.
 
+### What you keep, and what you can delete
+
+The result of a training is the **LoRA file** (`lora-eNN.safetensors`): about 120 MB at rank 32, twice that at rank 64. It is the only thing you need to keep.
+
+The engine cannot load a LoRA on top of the model, so to generate you build a model with the LoRA merged in. That takes a few seconds and about 4 GB. A built model is disposable: delete it from the Results screen when you are done and build it again when you need it. The saved LoRAs you will not use can be deleted from the same screen; the one closest to the best check on the held-out songs is marked.
+
+### Strength
+
+Strength 1 is the LoRA as trained. Higher values push its effect, but they also make the model drop the lyrics. In our tests (one LoRA, two songs, checked with a speech recogniser) the words held up to about 1.2, from 1.5 the voice drifted into wordless singing, and near 3 songs failed to generate. Raise it in small steps and listen.
+
 The interface is in English by default; Italian can be selected at the bottom of the sidebar.
 
 ### Using the model you built
@@ -84,7 +94,7 @@ The LoRA file uses the same layout as the one published by HoppouAI (keys `<laye
 - **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses the community's *WannabeTokenizer V3*, which imitates it. Its tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
 - **Long songs.** With 24 GB about 5 minutes of a song fit; the rest of the track is ignored. With less memory the limit is lower. The limits suggested for cards under 24 GB are estimates, not measurements.
 - **One training at a time.**
-- **Deleting a built model.** Its `dit` and `decoder` are links to your original model. Delete the folder from File Explorer, which removes the links only; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals.
+- **Deleting a built model.** Its `dit` and `decoder` are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals.
 - **Windows only** for now (the installer and the folder picker are Windows-specific).
 
 ## Licences and fair use

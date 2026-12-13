@@ -78,7 +78,8 @@ def summary(folder, detail=False):
                songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs'])),
                stage=stage, step=step, gpu=start_ev, error=(last('error') or {}).get('message'), message=(last('stopped') or {}).get('message'),
                minutes=(last('done') or {}).get('minutes'),
-               checkpoints=[dict(file=e['file'], epoch=e['epoch'], step=e['step']) for e in ev if e['t'] == 'saved' and (folder / e['file']).is_file()],
+               checkpoints=[dict(file=e['file'], epoch=e['epoch'], step=e['step'], mb=round((folder / e['file']).stat().st_size / 1e6))
+                            for e in ev if e['t'] == 'saved' and (folder / e['file']).is_file()],
                vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held') if k in e} for e in ev if e['t'] == 'val'],
                skipped=[dict(name=e['name'], reason=e['reason']) for e in ev if e['t'] == 'skip'],
                tokenized=[e for e in ev if e['t'] == 'tokenize'][-1:] or None,
@@ -104,8 +105,34 @@ def merged(folder):
     root = Path(folder) / 'models'
     for f in sorted(root.iterdir()) if root.exists() else []:
         if (f / 'lm' / 'model.safetensors').is_file() and (f / 'info.json').is_file():
-            out.append(dict(json.loads((f / 'info.json').read_text(encoding='utf-8')), folder=str(f)))
+            out.append(dict(json.loads((f / 'info.json').read_text(encoding='utf-8')), folder=str(f), name=f.name,
+                            gb=round((f / 'lm' / 'model.safetensors').stat().st_size / 1e9, 1)))
     return out
+
+
+def delete_checkpoint(run, file):
+    """Delete one saved LoRA of a run. Models already built from it keep working."""
+    folder = paths.RUNS / safe_name(run)
+    target = folder / Path(str(file)).name
+    if not re.fullmatch(r'lora-[A-Za-z0-9]+\.safetensors', target.name) or not target.is_file():
+        raise ValueError('Checkpoint not found')
+    if any(k[0] == folder.name and k[1] == target.name and v['state'] == 'running' for k, v in _merges.items()):
+        raise ValueError('A model is being built from this LoRA: wait for it to finish')
+    target.unlink()
+
+
+def delete_model(run, name):
+    """Delete one built model of a run (about 4 GB). The original model its links point to is left alone."""
+    from . import lora
+    folder = paths.RUNS / safe_name(run)
+    target = folder / 'models' / Path(str(name)).name
+    if target.parent != folder / 'models' or not (target / 'info.json').is_file():
+        raise ValueError('Model not found')
+    if any(v['state'] == 'running' and Path(v['folder']) == target for v in _merges.values()):
+        raise ValueError('This model is still being built')
+    lora.remove_merged(target)
+    for key in [k for k, v in _merges.items() if Path(v['folder']) == target]:
+        del _merges[key]
 
 
 def merge_state(run):

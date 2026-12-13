@@ -131,3 +131,33 @@ def merge(model_dir, lora_path, out_dir, strength=1.0):
         'It is a Model Derivative under the ACE Music v1 Flash Community License Agreement (see `LICENSE`), including its Acceptable Use Policy. '
         'If you pass this folder on, keep `LICENSE`, `NOTICE` and this file with it.\n', encoding='utf-8')
     return count
+
+
+def is_link(path):
+    """A symbolic link or a Windows junction: something that only points at another folder."""
+    if os.path.islink(path):
+        return True
+    return os.name == 'nt' and bool(getattr(os.lstat(path), 'st_file_attributes', 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def remove_merged(folder):
+    """Delete a folder made by merge() without touching the original model its links point to.
+
+    The links are taken away first, as links; the folder is deleted only once none is left inside it.
+    """
+    folder = Path(folder)
+    for item in list(folder.iterdir()):
+        if is_link(item):
+            os.rmdir(item) if os.name == 'nt' else os.unlink(item)
+
+    def links_left(directory):
+        for entry in os.scandir(directory):
+            if is_link(entry.path):
+                return True
+            if entry.is_dir(follow_symlinks=False) and links_left(entry.path):
+                return True
+        return False
+
+    if links_left(folder):
+        raise ValueError('The model folder still contains links: delete it by hand')
+    shutil.rmtree(folder)
