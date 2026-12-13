@@ -7,14 +7,14 @@ model and writes checkpoints lora-eNN.safetensors into the run folder. Everythin
 comes from <run folder>/progress.jsonl, one JSON event per line. A file named "stop" in the run folder
 asks for a clean stop: the current state is saved as a checkpoint first.
 """
-import json, math, random, re, sys, time
+import json, math, os, random, re, sys, time
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_lm, lora, tokens
+from . import flash_lm, jobs, lora, tokens
 
 KINDS = ('plan', 'music', 'end')
 
@@ -24,6 +24,9 @@ class Run:
         self.folder = Path(folder)
         self.cfg = json.loads((self.folder / 'config.json').read_text(encoding='utf-8'))
         self.log = open(self.folder / 'progress.jsonl', 'a', encoding='utf-8')
+        # Lets a later session of the program find this worker if its window is closed while the training runs.
+        self.mark = self.folder / 'worker.json'
+        self.mark.write_text(json.dumps(dict(pid=os.getpid(), started=jobs.process_start(os.getpid()))), encoding='utf-8')
 
     def emit(self, kind, **data):
         line = json.dumps(dict(t=kind, time=round(time.time(), 1), **data), ensure_ascii=False)
@@ -229,6 +232,8 @@ def main(folder):
         traceback.print_exc()
         run.emit('error', message=f'{type(error).__name__}: {error}')
         sys.exit(1)
+    finally:
+        run.mark.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

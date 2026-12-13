@@ -13,8 +13,64 @@ def safe_name(text):
     return re.sub(r'[^A-Za-z0-9_.-]+', '-', str(text)).strip('-.')[:60] or 'training'
 
 
+def process_start(pid):
+    """When the process with this id started (an opaque number), or None if no such process is running.
+
+    A process id alone is not enough to recognise a worker: Windows gives the ids of ended processes to new ones.
+    """
+    if os.name != 'nt':
+        try:
+            os.kill(int(pid), 0)
+            return 1
+        except OSError:
+            return None
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x1000, False, int(pid))        # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        code = wintypes.DWORD()
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:      # 259 = still running
+            return None
+        if not kernel.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+            return None
+        return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _left_running():
+    """(process id, run name) of a worker started by an earlier session of the program and still at work.
+
+    Closing the program's window does not end a training: the worker writes worker.json into its run folder
+    (see train.py) so that the next session finds it instead of showing the run as interrupted.
+    """
+    if not paths.RUNS.exists():
+        return None
+    for mark in paths.RUNS.glob('*/worker.json'):
+        try:
+            info = json.loads(mark.read_text(encoding='utf-8'))
+            if process_start(info['pid']) == info['started']:
+                return int(info['pid']), mark.parent.name
+        except Exception:
+            pass
+    return None
+
+
 def running():
-    return _worker[1] if _worker is not None and _worker[0].poll() is None else None
+    """Name of the run being trained now, or None."""
+    if _worker is not None and _worker[0].poll() is None:
+        return _worker[1]
+    left = _left_running()
+    return left[1] if left else None
 
 
 def start(config):
@@ -40,13 +96,16 @@ def start(config):
 
 def stop(force=False):
     """Ask the worker to save and stop; with force, end the process now."""
-    if not running():
+    own = _worker is not None and _worker[0].poll() is None
+    pid, name = (_worker[0].pid, _worker[1]) if own else _left_running() or (None, None)
+    if not name:
         return
-    proc, name = _worker
-    if force:
-        subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW) if os.name == 'nt' else proc.kill()
-    else:
+    if not force:
         (paths.RUNS / name / 'stop').write_text('stop', encoding='utf-8')
+    elif os.name == 'nt':
+        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        os.kill(pid, 9)
 
 
 def events(folder):
@@ -61,8 +120,8 @@ def events(folder):
     return out
 
 
-def summary(folder, detail=False):
-    """What the interface shows for one run, rebuilt from its event log."""
+def summary(folder, detail=False, live=...):
+    """What the interface shows for one run, rebuilt from its event log. live: the name running() gave, if already known."""
     folder = Path(folder)
     try:
         cfg = json.loads((folder / 'config.json').read_text(encoding='utf-8'))
@@ -70,7 +129,7 @@ def summary(folder, detail=False):
         return None
     ev = events(folder)
     last = lambda kind: next((e for e in reversed(ev) if e['t'] == kind), None)
-    active = running() == folder.name
+    active = (running() if live is ... else live) == folder.name
     state = 'running' if active else 'done' if last('done') else 'stopped' if last('stopped') else 'error' if last('error') else 'interrupted'
     stage = last('stage'); step = last('step'); start_ev = last('start')
     out = dict(name=folder.name, state=state, created=folder.stat().st_ctime, folder=str(folder),
@@ -95,7 +154,8 @@ def summary(folder, detail=False):
 def all_runs():
     if not paths.RUNS.exists():
         return []
-    runs = [summary(f) for f in paths.RUNS.iterdir() if f.is_dir()]
+    live = running()
+    runs = [summary(f, live=live) for f in paths.RUNS.iterdir() if f.is_dir()]
     return sorted([r for r in runs if r], key=lambda r: r['created'], reverse=True)
 
 

@@ -107,8 +107,8 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
 
       {scan && <section className="card">
         <h2>{t('Trigger word', 'Parola chiave')}</h2>
-        <p className="soft">{t('A made-up word placed in front of every song\'s caption during training. Writing it at the start of the caption when you generate calls up the learned style. You can leave it empty.',
-          'Una parola inventata che viene messa davanti alla descrizione di ogni canzone durante il training. Scrivendola poi all\'inizio della descrizione quando generi, richiami lo stile imparato. Puoi lasciarla vuota.')}</p>
+        <p className="soft">{t('A made-up word placed in front of every song\'s caption during training. Writing it at the start of the caption when you generate calls up the learned style: in our listening tests the style came through most clearly that way. It is saved inside the LoRA file, so a program that reads it can add it for you. You can leave it empty.',
+          'Una parola inventata che viene messa davanti alla descrizione di ogni canzone durante il training. Scrivendola poi all\'inizio della descrizione quando generi, richiami lo stile imparato: nelle nostre prove di ascolto è così che lo stile si sentiva meglio. Viene salvata dentro il file del LoRA, così un programma che la legge può aggiungerla da solo. Puoi lasciarla vuota.')}</p>
         <input className="short" value={form.trigger} placeholder={t('example: mystyle', 'esempio: miostile')} maxLength={40} spellCheck={false} aria-label={t('Trigger word', 'Parola chiave')}
           onChange={e => updateForm({ trigger: e.target.value.replace(/[,\n]/g, '') })} />
       </section>}

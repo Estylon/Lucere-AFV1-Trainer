@@ -12,8 +12,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const [starting, setStarting] = useState(false)
 
   if (st.running) return <>
-    <header className="page"><h1>Training</h1><p>{t('You can close this window: the training carries on for as long as the black Start.bat window stays open.',
-      'Puoi chiudere questa finestra: il training continua finché resta aperta la finestra nera di Start.bat.')}</p></header>
+    <header className="page"><h1>Training</h1><p>{t('You can close this window: the training carries on. Leave the black Start.bat window open; if it gets closed, start the program again: a training that is still running is found and shown here.',
+      'Puoi chiudere questa finestra: il training continua. Lascia aperta la finestra nera di Start.bat; se viene chiusa, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')}</p></header>
     <RunView name={st.running} refresh={refresh} />
   </>
 
@@ -62,7 +62,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <Field label={t('Maximum length (tokens)', 'Lunghezza massima (token)')} hint={t(
             `How much of a song fits in the card's memory. With ${num(Number(form.max_tokens) || 0)} tokens, songs longer than ${limitText} lose their ending. Suggested for your card: ${num(st.system.suggested_max_tokens)}.`,
             `Quanto di una canzone entra nella memoria della scheda. Con ${num(Number(form.max_tokens) || 0)} token le canzoni oltre ${limitText} perdono il finale. Proposta per la tua scheda: ${num(st.system.suggested_max_tokens)}.`)}>{number('max_tokens', 1500, 24000, 250)}</Field>
-          <Field label={t('Save a LoRA every (epochs)', 'Salva un LoRA ogni (epoche)')} hint={t('More saves let you pick the best point by ear.', 'Avere più salvataggi permette di scegliere a orecchio il punto migliore.')}>{number('save_every', 1, 500)}</Field>
+          <Field label={t('Save a LoRA every (epochs)', 'Salva un LoRA ogni (epoche)')} hint={t('More saves let you pick the best point by ear: in our tests it fell between two saves made 5 epochs apart. Each save is a file of about 120 MB at rank 32, and the ones you do not use can be deleted afterwards.', 'Avere più salvataggi permette di scegliere a orecchio il punto migliore: nelle nostre prove cadeva tra due salvataggi distanti 5 epoche. Ogni salvataggio è un file di circa 120 MB a rank 32, e quelli che non usi si possono cancellare dopo.')}>{number('save_every', 1, 500)}</Field>
           <Field label={t('Check every (epochs)', 'Verifica ogni (epoche)')} hint={t('How often progress is measured. Each check takes some tens of seconds.', 'Ogni quanto misurare i progressi. Ogni verifica costa qualche decina di secondi.')}>{number('val_every', 1, 500)}</Field>
           <Field label={t('Songs per step', 'Canzoni per passo')} hint={t('1 = one correction after every song (more corrections, best with few songs). 4 = steadier corrections, for large datasets.',
             '1 = una correzione dopo ogni canzone (più correzioni, consigliato con poche canzoni). 4 = correzioni più stabili, per dataset grandi.')}>{number('accum', 1, 16)}</Field>

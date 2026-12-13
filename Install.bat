@@ -26,8 +26,9 @@ if errorlevel 1 (
 
 rem --- 2. Python in a folder of its own ----------------------------------------
 if not exist ".venv\Scripts\python.exe" (
-  echo [2/4] Creating the Python 3.12 environment ...
-  "%UV%" venv .venv --python 3.12
+  rem 3.10 is the Python the program was developed and tested with
+  echo [2/4] Creating the Python 3.10 environment ...
+  "%UV%" venv .venv --python 3.10
   if errorlevel 1 goto :failed
 ) else (
   echo [2/4] Python environment already present

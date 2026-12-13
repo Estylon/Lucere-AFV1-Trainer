@@ -6,6 +6,8 @@ Programma con interfaccia grafica per allenare un **LoRA** sul modello [ACE Musi
 
 È un progetto indipendente della comunità: non è realizzato né approvato dagli autori di ACE Music e non contiene il modello.
 
+**Stato: beta.** È stato sviluppato e usato su un solo computer (Windows 11, RTX 4090). Aspettati qualche spigolo, e segnala quello che non funziona nelle [issue](https://github.com/Estylon/Lucere-AFV1-Trainer/issues).
+
 Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive* la canzone (melodia, arrangiamento, modo di cantare, struttura). Le parti che trasformano la scrittura in suono (DiT e decoder) non vengono toccate.
 
 ## Cosa serve
@@ -18,20 +20,20 @@ Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive*
 ## Come si usa
 
 1. Doppio clic su **`Install.bat`** (una volta sola). Installa nella cartella del programma:
-   - `uv` (se non c'è già), che scarica Python 3.12 in `.venv`
+   - `uv` (se non c'è già), che scarica Python 3.10 in `.venv`
    - PyTorch con supporto alla scheda video (circa 3 GB) e le altre librerie
    Non modifica nient'altro sul computer. Per disinstallare basta cancellare la cartella.
-2. Doppio clic su **`Start.bat`**. Si apre la finestra del programma. La finestra nera va lasciata aperta.
+2. Doppio clic su **`Start.bat`**. Si apre la finestra del programma. La finestra nera va lasciata aperta. Se viene chiusa durante un training, riavvia il programma: un training ancora in corso viene ritrovato e mostrato.
 3. **Preparazione**: scarica il tokenizer audio con il pulsante (1,7 GB) e indica la cartella del modello Flash.
 4. **Canzoni**: scegli la cartella del dataset. Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia.
-6. **Risultati**: guarda il grafico, scegli un LoRA salvato e premi **Crea modello**. Ottieni una cartella completa di Flash con il LoRA fuso dentro.
+6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), oppure premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro.
 
 ### Cosa conservare e cosa si può cancellare
 
 Il risultato di un training è il **file del LoRA** (`lora-eNN.safetensors`): circa 120 MB a rank 32, il doppio a rank 64. È l'unica cosa da conservare.
 
-Il motore non sa caricare un LoRA sopra il modello, quindi per generare si crea un modello con il LoRA fuso dentro. Richiede pochi secondi e circa 4 GB. Un modello creato è usa e getta: cancellalo dalla schermata Risultati quando hai finito e ricrealo quando ti serve. Dalla stessa schermata si cancellano i LoRA salvati che non userai; quello più vicino alla verifica migliore sui brani mai studiati è segnalato.
+[Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) carica il file del LoRA così com'è e aggiunge da solo la sua parola chiave alla descrizione. Il motore ufficiale da solo non sa caricare un LoRA sopra il modello: per quello si crea un modello con il LoRA fuso dentro. Richiede pochi secondi e circa 4 GB. Un modello creato è usa e getta: cancellalo dalla schermata Risultati quando hai finito e ricrealo quando ti serve. Dalla stessa schermata si cancellano i LoRA salvati che non userai; quello più vicino alla verifica migliore sui brani mai studiati è segnalato.
 
 ### Intensità
 

@@ -35,7 +35,7 @@ def main():
     httpd = server.serve(port)
     url = f'http://127.0.0.1:{port}'
     print(f'Lucere AFV1 Trainer at {url}', flush=True)
-    print('Keep this window open: closing it stops the program (a running training carries on).', flush=True)
+    print('Keep this window open: closing it stops the program. A training that is still running is found again the next time you start it.', flush=True)
     if os.environ.get('LUCERE_NO_WINDOW') != '1':
         threading.Timer(0.5, open_window, [url]).start()
     try:

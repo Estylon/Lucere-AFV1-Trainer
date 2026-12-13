@@ -6,7 +6,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 
 from . import dataset, flash_lm, jobs, paths, system, tokens
 
-DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=5, val_every=2, seed=7)
+DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7)
 
 
 def model_state():
@@ -51,7 +51,8 @@ def start_training(body):
                           role='held' if item.get('role') == 'held' else 'train'))
     if not any(s['role'] == 'train' for s in songs):
         raise ValueError('No usable song to train on')
-    number = lambda key, kind, low, high: min(high, max(low, kind(body.get(key, DEFAULTS.get(key)))))
+    # a field left empty in the form falls back to the suggested value
+    number = lambda key, kind, low, high: min(high, max(low, kind(DEFAULTS[key] if body.get(key) in (None, '') else body[key])))
     rank = number('rank', int, 1, 256)
     config = dict(name=body.get('name') or Path(body.get('dataset_dir') or 'training').name, model_dir=model['path'],
                   dataset_dir=body.get('dataset_dir'), songs=songs, trigger=str(body.get('trigger') or '').strip()[:40],
@@ -59,7 +60,7 @@ def start_training(body):
                   dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
                   accum=number('accum', int, 1, 16), save_every=number('save_every', float, 1, 500), val_every=number('val_every', float, 1, 500),
                   max_tokens=min(24000, max(1500, int(body.get('max_tokens') or system.suggested_max_tokens(system.torch_info().get('vram_gb'))))),
-                  seed=int(body.get('seed', 7)))
+                  seed=number('seed', int, 0, 999999))
     return jobs.start(config)
 
 

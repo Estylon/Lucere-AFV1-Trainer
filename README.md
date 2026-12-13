@@ -6,6 +6,8 @@ A desktop tool with a graphical interface for training a **LoRA** on the [ACE Mu
 
 This is an independent community project. It is not made or endorsed by the makers of ACE Music, and it does not include the model.
 
+**Status: beta.** It has been developed and used on one computer (Windows 11, RTX 4090). Expect rough edges, and please report what does not work in the [issues](https://github.com/Estylon/Lucere-AFV1-Trainer/issues).
+
 The LoRA acts on Flash's language model, the part that *writes* the song (melody, arrangement, vocal delivery, structure). The parts that turn that writing into sound (DiT and decoder) are left untouched.
 
 ## Requirements
@@ -18,21 +20,21 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 ## How to use it
 
 1. Double-click **`Install.bat`** (once). It installs, inside the program folder:
-   - `uv` (if you do not have it), which fetches Python 3.12 into `.venv`
+   - `uv` (if you do not have it), which fetches Python 3.10 into `.venv`
    - PyTorch with graphics-card support (about 3 GB) and the other libraries
 
    Nothing else on the computer is changed. To uninstall, delete the folder.
-2. Double-click **`Start.bat`**. The program window opens. Leave the black console window open.
+2. Double-click **`Start.bat`**. The program window opens. Leave the black console window open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
 3. **Setup**: download the audio tokenizer with the button (1.7 GB) and choose the Flash model folder.
 4. **Songs**: choose the dataset folder. For each song decide whether it is trained on, kept for validation, or excluded.
 5. **Training**: review the settings (the suggested ones are a good start) and start.
-6. **Results**: look at the chart, pick a saved LoRA and press **Build model**. You get a complete Flash folder with the LoRA merged in.
+6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
 
 ### What you keep, and what you can delete
 
 The result of a training is the **LoRA file** (`lora-eNN.safetensors`): about 120 MB at rank 32, twice that at rank 64. It is the only thing you need to keep.
 
-The engine cannot load a LoRA on top of the model, so to generate you build a model with the LoRA merged in. That takes a few seconds and about 4 GB. A built model is disposable: delete it from the Results screen when you are done and build it again when you need it. The saved LoRAs you will not use can be deleted from the same screen; the one closest to the best check on the held-out songs is marked.
+[Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) loads the LoRA file as it is and adds its trigger word to the description by itself. The official engine alone cannot load a LoRA on top of the model: for it you build a model with the LoRA merged in. That takes a few seconds and about 4 GB. A built model is disposable: delete it from the Results screen when you are done and build it again when you need it. The saved LoRAs you will not use can be deleted from the same screen; the one closest to the best check on the held-out songs is marked.
 
 ### Strength
 
