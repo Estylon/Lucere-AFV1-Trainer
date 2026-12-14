@@ -5,6 +5,10 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **Pause and free VRAM / Reload and continue**: a running training can give the graphics memory back and wait,
+  then go on from the same step. The model, the LoRA and the optimizer's state move to main memory during the
+  pause; if the card is still full at the reload, the training stays paused and says so. For both kinds of
+  training. `POST /api/train/pause` with `on: true` or `false`.
 - **LoRA for the DiT (experimental)**: the Training page now asks what to train, the language model (as before)
   or the DiT, the part of Flash that turns the written song into sound. A DiT training converts each song to
   tokens and to a latent, then trains with flow matching on short random excerpts (12.8 s by default; rank 16,

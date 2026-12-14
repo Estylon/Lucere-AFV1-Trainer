@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 
 from . import flash_dit, jobs, latents, paths, tokens
-from .train import Run, prepare
+from .train import Run, optimizer_to, prepare
 
 PROMPT_ROWS, LYRIC_ROWS = 192, 384       # how much of the encoded caption and lyrics an excerpt is given: the recipe that was tested
 CHECK_TIMES = (0.2, 0.5, 0.8, 0.95)      # the noise levels a check measures at, always the same ones
@@ -102,6 +102,13 @@ def main(folder):
         for d in data:
             d['z'], d['codes'] = d['z'].cuda(), d['codes'].cuda()
 
+        def move(device):         # for a pause: the model, the songs kept on the card and the optimizer's memory
+            nonlocal silence
+            model.to(device); silence = silence.to(device); optimizer_to(opt, device)
+            for d in data:
+                for key in ('z', 'codes', 'prompt', 'lyric'):
+                    d[key] = d[key].to(device)
+
         def excerpt(d, start):
             end = min(len(d['z']), start + window)
             return d['z'][start:end], d['codes'][start:end]
@@ -182,6 +189,11 @@ def main(folder):
         while step < total and not stopped and not early:
             order = per_epoch[:]; rng.shuffle(order)
             for index in order:
+                if run.pause_requested():
+                    t0 += run.pause(move)
+                    if run.stop_requested():
+                        stopped = True
+                        break
                 d = train[index]
                 start = rng.randrange(max(1, len(d['z']) - window + 1))
                 u = rng.random()
@@ -235,6 +247,7 @@ def main(folder):
         sys.exit(1)
     finally:
         run.mark.unlink(missing_ok=True)
+        (run.folder / 'pause').unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

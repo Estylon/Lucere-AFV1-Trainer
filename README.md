@@ -27,8 +27,17 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 2. Double-click **`Start.bat`**. The program window opens. Leave the black console window open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
 3. **Setup**: download an audio tokenizer with its button (1.7 GB; there are two to choose from, see below) and choose the Flash model folder. The audio encoder at the bottom of the page (169 MB) is optional: it is needed only to train a LoRA on the DiT.
 4. **Songs**: choose the dataset folder. For each song decide whether it is trained on, kept for validation, or excluded.
-5. **Training**: review the settings (the suggested ones are a good start) and start.
+5. **Training**: review the settings (the suggested ones are a good start) and start. While it trains, **Pause and free VRAM** takes the model out of the graphics memory so that you can use the card for something else, and **Reload and continue** takes the training up again from the same step (see below).
 6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
+
+### Pausing a training to free the graphics memory
+
+The program uses the graphics card only while a training runs: with no training in progress it holds no graphics memory at all, and there is nothing to free. During a training, the run's card has two more buttons.
+
+- **Pause and free VRAM**: at the end of the song (or excerpt) it is working on, the training moves the model, the LoRA and the optimizer's state from the graphics memory to the computer's main memory and waits. The graphics memory is then free for other programs, except a few hundred MB that the paused process keeps. Before the training steps begin (while songs are converted or the model loads) the pause is taken note of and happens as soon as the steps start; **Cancel the pause** withdraws it.
+- **Reload and continue**: the model goes back to the graphics card and the training goes on from the same step, with the same learning rate and the same chart. Nothing is lost and nothing is repeated. If the graphics memory is still taken by another program, the training stays paused and says so: close that program and press the button again.
+
+A paused training needs main memory instead: about as much as it used on the card (around 7.5 GB for a DiT LoRA with the default settings, more for the language model). **Stop and save** and **Stop now** work during a pause too. The time spent in pause is not counted in the speed, in the time left or in the minutes of the training.
 
 ### What you keep, and what you can delete
 
@@ -147,7 +156,7 @@ What to expect, from our own tests (two datasets of 13 and 16 songs, one held-ou
 - Rendering the held-out song from its own tokens, the result came out measurably closer to the recording, but only slightly, and about half of that gain was a fixed change of tone and loudness (a little more treble, a little louder, a slightly narrower stereo image).
 - By ear, at strength 1 the sound stayed clean and the change was hard to notice; at 2 there were artifacts; at 3 it turned metallic. It did not bring the timbre of a voice by itself.
 
-How to use one: no program loads a DiT LoRA as a file yet, [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) included. In the Results page, **Build model** makes a complete Flash folder with the LoRA merged into `dit\weights.safetensors` (about 6 GB; `lm` and `decoder` are links to the originals), to give as the models folder to the program you generate with. A folder holds one merged LoRA: to combine it with a language-model LoRA, load that one as a file in a program that reads the built folder as its model (Lucere Frequenza Studio takes another models folder with `--models "<built folder>"`; we have not tried the two together there yet).
+How to use one: [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) takes the file in its **Load LoRA** window (list *LoRA for the DiT*): it builds a copy of the `dit` folder with the LoRA merged in (about 6 GB) and restarts its engine on it. For any other program, in the Results page, **Build model** makes a complete Flash folder with the LoRA merged into `dit\weights.safetensors` (about 6 GB; `lm` and `decoder` are links to the originals), to give as the models folder to the program you generate with. A folder holds one merged LoRA: to combine it with a language-model LoRA, load that one as a file in a program that reads the built folder as its model (Lucere Frequenza Studio takes another models folder with `--models "<built folder>"`; we have not tried the two together there yet).
 
 The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at rank 16). Its keys are the names of the adapted tensors in `dit/weights.safetensors` followed by `.A` and `.B`; the metadata says `target: dit`, rank, alpha, and the tokenizer and encoder it was trained with. `backend/flash_dit.py` rebuilds the DiT with stock Transformers layers following the official runtime; on the same inputs its output matched the official engine's to within rounding.
 
@@ -156,7 +165,7 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 - **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses one of two community tokenizers that imitate it (see [The two tokenizers](#the-two-tokenizers)). Their tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
 - **Long songs.** With 24 GB about 5 minutes of a song fit; the rest of the track is ignored. With less memory the limit is lower. The limits suggested for cards under 24 GB are estimates, not measurements.
 - **The audio encoder is not the official one either.** A DiT LoRA learns from latents made by a community encoder, which are close to what Flash's own would give but not identical. Part of what such a LoRA learns may be the encoder's own colour.
-- **A DiT LoRA is used through a built model.** Nothing loads it as a file yet.
+- **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**.
 - **One training at a time.**
 - **Deleting a built model.** Two of its three folders (`dit` and `decoder`, or `lm` and `decoder` for a DiT LoRA) are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals.
 - **Windows only** for now (the installer and the folder picker are Windows-specific).

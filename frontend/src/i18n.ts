@@ -49,6 +49,8 @@ const BACKEND: [RegExp, string][] = [
   [/^(\w+Error: )?No usable song for training$/, 'Nessuna canzone utilizzabile per il training'],
   [/^(\w+Error: )?No NVIDIA graphics card available to PyTorch$/, 'Nessuna scheda video NVIDIA disponibile per PyTorch'],
   [/^Stopped before training began$/, 'Fermato prima di iniziare il training'],
+  [/^No training is running$/, 'Nessun training in corso'],
+  [/^Not enough free graphics memory to continue: close the other programs, then press Reload and continue again$/, 'Memoria della scheda video insufficiente per riprendere: chiudi gli altri programmi, poi premi di nuovo Ricarica e riprendi'],
   [/^Training stopped: the state reached is saved in (\S+)$/, 'Training fermato: lo stato raggiunto è salvato in $1'],
   [/^Training stopped: the best LoRA is (\S+) \(epoch ([\d.]+)\)$/, 'Training fermato: il LoRA migliore è $1 (epoca $2)'],
   [/^Stopped early: no clear improvement on the held-out songs for ([\d.]+) epochs\. Best LoRA: (\S+) \(epoch ([\d.]+)\)$/, 'Fermato in anticipo: nessun miglioramento evidente sui brani mai studiati per $1 epoche. LoRA migliore: $2 (epoca $3)'],

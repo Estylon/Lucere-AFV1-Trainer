@@ -5,9 +5,10 @@
 Reads <run folder>/config.json, turns the songs into tokens (cached), trains a LoRA on Flash's language
 model and writes checkpoints <run folder>_lora-eNN.safetensors into the run folder. Everything the interface shows
 comes from <run folder>/progress.jsonl, one JSON event per line. A file named "stop" in the run folder
-asks for a clean stop: the current state is saved as a checkpoint first.
+asks for a clean stop: the current state is saved as a checkpoint first. A file named "pause" asks the worker
+to give the graphics memory back and wait; the training goes on from the same point once the file is removed.
 """
-import json, math, os, random, re, sys, time
+import gc, json, math, os, random, re, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,43 @@ class Run:
 
     def stop_requested(self):
         return (self.folder / 'stop').exists()
+
+    def pause_requested(self):
+        return (self.folder / 'pause').exists()
+
+    def pause(self, move):
+        """Give the graphics memory back while a file named "pause" is in the run folder. Returns the seconds it lasted.
+
+        move(device) takes everything the training keeps on the graphics card to 'cpu' and back to 'cuda'. The
+        process itself keeps a few hundred MB there (PyTorch's CUDA context); the rest is free for other programs.
+        If the memory is no longer free when the file is removed, the pause goes on and the file is put back.
+        A stop asked during the pause ends it with the model still in main memory: saving a LoRA needs no more.
+        """
+        start = time.time()
+        message = {}
+        while True:
+            move('cpu'); gc.collect(); torch.cuda.empty_cache()
+            self.emit('paused', **message)
+            while self.pause_requested() and not self.stop_requested():
+                time.sleep(1)
+            if self.stop_requested():
+                return time.time() - start
+            try:
+                move('cuda')
+                break
+            except torch.OutOfMemoryError:
+                (self.folder / 'pause').write_text('pause', encoding='utf-8')
+                message = dict(message='Not enough free graphics memory to continue: close the other programs, then press Reload and continue again')
+        self.emit('resumed', seconds=round(time.time() - start))
+        return time.time() - start
+
+
+def optimizer_to(opt, device):
+    """Move what an optimizer remembers about each weight (AdamW's running averages) to a device."""
+    for state in opt.state.values():
+        for key, value in state.items():
+            if torch.is_tensor(value):
+                state[key] = value.to(device)
 
 
 def short_caption(caption, rng):
@@ -152,6 +190,10 @@ def main(folder):
         opt = torch.optim.AdamW(params.values(), lr=cfg['lr'], betas=(0.9, 0.99), weight_decay=0.01)
         sched = torch.optim.lr_scheduler.LambdaLR(
             opt, lambda s: min(1.0, (s + 1) / warmup) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, s / total)))))
+        def move(device):         # for a pause: the model, the LoRA and the optimizer's memory
+            model.loop_injection.write = None      # left from the last song; the next one writes its own
+            model.to(device); params.to(device); optimizer_to(opt, device)
+
         check = {'train': [example(s, c, 'full') for s, c in train[:3]]}
         if held:
             check['held'] = [example(s, c, 'full') for s, c in held]
@@ -212,6 +254,11 @@ def main(folder):
             order = train[:]; rng.shuffle(order)
             fitted = 0
             for song, codes in order:
+                if run.pause_requested():
+                    t0 += run.pause(move)
+                    if run.stop_requested():
+                        stopped = True
+                        break
                 r = rng.random(); mode = 'full' if r < 0.6 else 'short' if r < 0.85 else 'nocap'
                 ids, kinds = example(song, codes, mode)
                 torch.cuda.empty_cache()   # cached blocks of other sizes would push the next song into slow shared memory
@@ -271,6 +318,7 @@ def main(folder):
         sys.exit(1)
     finally:
         run.mark.unlink(missing_ok=True)
+        (run.folder / 'pause').unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

@@ -173,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/train/stop':
                 jobs.stop(force=bool(body.get('force')))
                 return self.reply(200, dict(ok=True))
+            if path == '/api/train/pause':
+                jobs.pause(bool(body.get('on', True)))
+                return self.reply(200, dict(ok=True))
             if path == '/api/merge':
                 model = model_state()
                 if not model['path'] or [p for p in model['problems'] if not p.startswith('Missing folder')]:

@@ -130,6 +130,18 @@ def stop(force=False):
         os.kill(pid, 9)
 
 
+def pause(on=True):
+    """Ask the worker to give the graphics memory back and wait (on), or to load the model again and go on."""
+    name = running()
+    if not name:
+        raise ValueError('No training is running')
+    mark = paths.RUNS / name / 'pause'
+    if on:
+        mark.write_text('pause', encoding='utf-8')
+    else:
+        mark.unlink(missing_ok=True)
+
+
 def events(folder):
     out = []
     f = Path(folder) / 'progress.jsonl'
@@ -154,10 +166,15 @@ def summary(folder, detail=False, live=...):
     active = (running() if live is ... else live) == folder.name
     state = 'running' if active else 'done' if last('done') else 'stopped' if last('stopped') else 'error' if last('error') else 'interrupted'
     stage = last('stage'); step = last('step'); start_ev = last('start')
+    # a pause: asked with the "pause" file, in effect once the worker says so, over when it says "resumed"
+    asked = active and (folder / 'pause').exists()
+    turn = next((e for e in reversed(ev) if e['t'] in ('paused', 'resumed')), None)
+    off = active and bool(turn) and turn['t'] == 'paused'
+    pause = ('paused' if asked else 'resuming') if off else 'pausing' if asked else None
     out = dict(name=folder.name, state=state, created=folder.stat().st_ctime, folder=str(folder),
                config={k: v for k, v in cfg.items() if k != 'songs'},
                songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs'])),
-               stage=stage, step=step, gpu=start_ev, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
+               stage=stage, step=step, gpu=start_ev, pause=pause, pause_message=turn.get('message') if off else None, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
                minutes=(last('done') or {}).get('minutes'),
                checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=round((folder / file).stat().st_size / 1e6))
                             for e in ev if e['t'] == 'saved' for file in [saved_file(folder, e['file'])] if file],
