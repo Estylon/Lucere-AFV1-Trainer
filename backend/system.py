@@ -1,11 +1,13 @@
 """What is installed, and the tokenizer download. Runs small helper processes so the server never imports torch."""
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 from . import paths
 
 _torch = None
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# On Linux a helper gets a session of its own, so that Ctrl+C in the terminal does not end it (see jobs.py).
+DETACHED = {} if os.name == 'nt' else dict(start_new_session=True, stdin=subprocess.DEVNULL)
 
 
 def torch_info(refresh=False):
@@ -77,7 +79,8 @@ def _start_download(kind, code):
     global _download
     paths.DATA.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen([sys.executable, '-c', code], stdout=open(_download_log(kind), 'w', encoding='utf-8'),
-                            stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'))
+                            stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'),
+                            **DETACHED)
     _download = (proc, kind)
 
 
@@ -119,8 +122,37 @@ def download_encoder():
 
 
 # ---------------------------------------------------------------- native dialogs
+def _screen():
+    """Whether this program can show a window. Always on Windows; on Linux only inside a desktop session."""
+    return os.name == 'nt' or bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+def _folder_dialog():
+    """The Linux program that shows a folder dialog, if one is installed: zenity (GNOME and most others) or kdialog (KDE)."""
+    return next((tool for tool in ('zenity', 'kdialog') if shutil.which(tool)), None) if _screen() else None
+
+
+def can_pick():
+    """Whether "Browse" can work here. Without it (a server reached from another computer, or a desktop with
+    neither zenity nor kdialog) the folder's path is written by hand."""
+    return os.name == 'nt' or _folder_dialog() is not None
+
+
+def can_open():
+    """Whether "Open folder" can work here."""
+    return os.name == 'nt' or (_screen() and shutil.which('xdg-open') is not None)
+
+
 def pick_folder(title):
-    """A folder chosen in the Windows dialog (a browser page cannot give real paths). '' if cancelled."""
+    """A folder chosen in the system's dialog (a browser page cannot give real paths). '' if cancelled."""
+    if os.name != 'nt':
+        tool = _folder_dialog()
+        if not tool:
+            raise ValueError('No folder dialog is available here: write the path of the folder')
+        command = ['zenity', '--file-selection', '--directory', f'--title={title}'] if tool == 'zenity' \
+            else ['kdialog', '--title', title, '--getexistingdirectory', str(Path.home())]
+        out = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600)
+        return out.stdout.decode('utf-8', 'replace').strip() if out.returncode == 0 else ''
     script = ("Add-Type -AssemblyName System.Windows.Forms;"
               "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; Opacity=0};"
               "$owner.Show(); $d = New-Object System.Windows.Forms.FolderBrowserDialog;"
@@ -133,5 +165,12 @@ def pick_folder(title):
 
 def open_folder(path):
     path = Path(path)
-    if path.exists():
-        os.startfile(str(path if path.is_dir() else path.parent))
+    if not path.exists():
+        return
+    target = str(path if path.is_dir() else path.parent)
+    if os.name == 'nt':
+        os.startfile(target)
+    elif can_open():
+        subprocess.Popen(['xdg-open', target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **DETACHED)
+    else:
+        raise ValueError(f'No file manager can be opened here. The folder is {target}')

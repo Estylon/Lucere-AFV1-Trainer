@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { get, post, num } from './api'
+import { get, post, num, setHost, windows } from './api'
 import { lang, setLang, t, Lang } from './i18n'
 import Setup from './Setup'
 import Dataset from './Dataset'
@@ -44,8 +44,10 @@ export default function App() {
   const switchLanguage = (l: Lang) => { setLang(l); setLanguage(l) }
 
   if (!st || !form) return <div className="boot">{offline
-    ? t('The program is not answering. Check that the black Start.bat window is open.', 'Il programma non risponde. Controlla che la finestra nera di Start.bat sia aperta.')
+    ? t('The program is not answering. Check that the window it was started from is still open: the black Start.bat window on Windows, the terminal of start.sh on Linux.',
+      'Il programma non risponde. Controlla che la finestra da cui è stato avviato sia ancora aperta: la finestra nera di Start.bat su Windows, il terminale di start.sh su Linux.')
     : t('Starting…', 'Avvio…')}</div>
+  setHost(st.system)
 
   const TABS: { id: Tab, label: string, hint: string }[] = [
     { id: 'setup', label: t('Setup', 'Preparazione'), hint: t('What you need to begin', 'Cosa serve per partire') },
@@ -92,7 +94,9 @@ export default function App() {
         </div>
       </nav>
       <main>
-        {offline && <div className="banner bad">{t('The program is not answering: was the black Start.bat window closed?', 'Il programma non risponde: la finestra nera di Start.bat è stata chiusa?')}</div>}
+        {offline && <div className="banner bad">{windows()
+          ? t('The program is not answering: was the black Start.bat window closed?', 'Il programma non risponde: la finestra nera di Start.bat è stata chiusa?')
+          : t('The program is not answering: was the terminal where start.sh runs closed?', 'Il programma non risponde: il terminale in cui gira start.sh è stato chiuso?')}</div>}
         {tab === 'setup' && <Setup st={st} refresh={refresh} next={() => setTab('dataset')} 
           changed={() => { if (scan) post('/api/scan', { folder: scan.folder }).then(setScan).catch(() => setScan(null)) }} />}
         {tab === 'dataset' && <Dataset st={st} scan={scan} setScan={setScan} roles={roles} setRoles={setRoles} form={form} updateForm={updateForm} next={() => setTab('training')} />}

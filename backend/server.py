@@ -23,7 +23,9 @@ def model_state():
 def state():
     torch = system.torch_info()
     return dict(system=dict(python=sys.version.split()[0], torch=torch, gpu=system.gpu_now(),
-                            suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb'))),
+                            suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb')),
+                            # what the page needs to name the right files and to know which buttons can work here
+                            platform=sys.platform, picker=system.can_pick(), opener=system.can_open()),
                 tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), model=model_state(),
                 settings=paths.load_settings(), defaults=DEFAULTS, dit_defaults=DIT_DEFAULTS,
                 running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())

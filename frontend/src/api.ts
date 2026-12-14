@@ -1,5 +1,17 @@
 import { locale, t } from './i18n'
 
+// The computer the program runs on, as the server describes it: the page names the right files and example paths,
+// and leaves out the buttons that cannot work there. Until the server answers, or with an older server, it is Windows.
+let host = { platform: 'win32', picker: true, opener: true }
+export function setHost(system: any) {
+  host = { platform: system?.platform || 'win32', picker: system?.picker !== false, opener: system?.opener !== false }
+}
+export const windows = () => host.platform === 'win32'
+export const canBrowse = () => host.picker       // a folder dialog can be shown
+export const canOpen = () => host.opener         // a folder can be opened in the file manager
+export const installFile = () => (windows() ? 'Install.bat' : 'install.sh')
+export const examplePath = (onWindows: string, elsewhere: string) => (windows() ? onWindows : elsewhere)
+
 export async function get(path: string) {
   const r = await fetch(path)
   const j = await r.json()

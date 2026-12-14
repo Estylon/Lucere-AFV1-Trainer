@@ -84,7 +84,8 @@ def link_parts(model_dir, out_dir, parts):
             if os.name == 'nt':
                 subprocess.run(['cmd', '/c', 'mklink', '/J', str(out_dir / part), str(model_dir / part)], check=True, capture_output=True)
             else:
-                os.symlink(model_dir / part, out_dir / part, target_is_directory=True)
+                # the full path: a relative one would be read from the folder the link is in
+                os.symlink((model_dir / part).resolve(), out_dir / part, target_is_directory=True)
 
 
 def write_notice(model_dir, out_dir, changed, lora_name, count, part, strength):

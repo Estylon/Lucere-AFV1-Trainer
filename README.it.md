@@ -8,26 +8,36 @@ Programma con interfaccia grafica per allenare un **LoRA** sul modello [ACE Musi
 
 **Stato: beta.** È stato sviluppato e usato su un solo computer (Windows 11, RTX 4090). Aspettati qualche spigolo, e segnala quello che non funziona nelle [issue](https://github.com/Estylon/Lucere-AFV1-Trainer/issues).
 
+**Il supporto a Linux è nuovo.** L'installazione per Linux e le parti del programma specifiche per Linux non sono ancora state provate dall'autore con un'installazione completa e un training. Se lo provi, racconta com'è andata.
+
 Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive* la canzone (melodia, arrangiamento, modo di cantare, struttura). È questo il LoRA che porta una voce e uno stile. Un secondo tipo di LoRA, sperimentale, si può allenare sul DiT, la parte che trasforma la scrittura in suono: vedi [Un LoRA per il DiT](#un-lora-per-il-dit-sperimentale). Il decoder non viene mai toccato.
 
 ## Cosa serve
 
-- Windows 10/11 a 64 bit
+- Windows 10/11 a 64 bit, oppure Linux a 64 bit (x86-64) con il driver NVIDIA installato (`nvidia-smi` deve funzionare) e `curl`
 - Scheda video NVIDIA. Sviluppato e provato solo su Windows 11 con una RTX 4090 (24 GB); con meno memoria si allena su canzoni più corte (il programma propone il limite)
 - Circa 12 GB liberi su disco per l'installazione, più circa 4 GB per ogni modello finale creato
 - La cartella del modello **ACE Music V1 Flash** (con dentro `lm`, `dit`, `decoder`): non viene scaricata dal programma, la indichi tu
 
 ## Come si usa
 
-1. Doppio clic su **`Install.bat`** (una volta sola). Installa nella cartella del programma:
+1. Doppio clic su **`Install.bat`** (una volta sola). Su Linux apri un terminale nella cartella del programma ed esegui `bash install.sh`. Installa nella cartella del programma:
    - `uv` (se non c'è già), che scarica Python 3.10 in `.venv`
    - PyTorch con supporto alla scheda video (circa 3 GB) e le altre librerie
    Non modifica nient'altro sul computer. Per disinstallare basta cancellare la cartella.
-2. Doppio clic su **`Start.bat`**. Si apre la finestra del programma. La finestra nera va lasciata aperta. Se viene chiusa durante un training, riavvia il programma: un training ancora in corso viene ritrovato e mostrato.
+2. Doppio clic su **`Start.bat`** (su Linux: `bash start.sh`). Si apre la finestra del programma. La finestra nera (su Linux, il terminale) va lasciata aperta. Se viene chiusa durante un training, riavvia il programma: un training ancora in corso viene ritrovato e mostrato.
 3. **Preparazione**: scarica un tokenizer audio con il suo pulsante (1,7 GB; ce ne sono due tra cui scegliere, vedi sotto) e indica la cartella del modello Flash. L'encoder audio in fondo alla pagina (169 MB) è facoltativo: serve solo per allenare un LoRA sul DiT.
 4. **Canzoni**: scegli la cartella del dataset. Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia. Durante il training, **Pausa e libera VRAM** toglie il modello dalla memoria della scheda video così puoi usare la scheda per altro, e **Ricarica e riprendi** fa ripartire il training dallo stesso passo (vedi sotto).
 6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), oppure premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro.
+
+### Su Linux
+
+- **La finestra.** Il programma si apre in Edge, Chrome o Chromium come finestra semplice, se uno di questi è installato; altrimenti nel browser predefinito.
+- **Scegliere una cartella.** Il pulsante **Sfoglia…** usa `zenity` oppure `kdialog`. Dove non c'è nessuno dei due il pulsante non compare: scrivi o incolla il percorso della cartella nella casella e premi Invio.
+- **Una macchina senza schermo** (raggiunta via SSH). Il programma stampa il suo indirizzo invece di aprire una finestra. Sul tuo computer esegui `ssh -L 49980:127.0.0.1:49980 <utente>@<macchina>`, poi apri `http://127.0.0.1:49980` in un browser (usa la porta stampata dal programma, se è un'altra). I percorsi delle cartelle si scrivono a mano, e al posto di "Apri cartella" compare il percorso della cartella.
+- **Ctrl+C nel terminale, o la sua chiusura,** ferma il programma ma non un training in corso: riavvia il programma e lo ritrovi. Per fermare un training usa i suoi pulsanti.
+- I percorsi in questa pagina sono scritti alla maniera di Windows (`data\runs\...`): su Linux leggi `/` al posto di `\`.
 
 ### Mettere in pausa un training per liberare la memoria della scheda video
 
@@ -164,7 +174,8 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
 - **Nemmeno l'encoder audio è quello ufficiale.** Un LoRA del DiT impara da latenti fatti da un encoder della comunità, vicini a quelli che darebbe l'encoder di Flash ma non identici. Parte di ciò che un LoRA così impara può essere il colore dell'encoder stesso.
 - **Un LoRA del DiT viene sempre fuso prima dell'uso.** Il motore di Flash non sa caricarne uno mentre gira: Lucere Frequenza Studio lo fonde da solo in una copia della cartella `dit`, gli altri programmi hanno bisogno della cartella fatta con **Crea modello**.
 - **Un training alla volta.**
-- **Cancellare un modello creato.** Due delle sue tre cartelle (`dit` e `decoder`, oppure `lm` e `decoder` per un LoRA del DiT) sono collegamenti al modello originale. Usa il pulsante **Cancella** nella schermata Risultati, che toglie prima i collegamenti e non tocca mai l'originale. Se cancelli a mano, fallo da Esplora file; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
+- **Cancellare un modello creato.** Due delle sue tre cartelle (`dit` e `decoder`, oppure `lm` e `decoder` per un LoRA del DiT) sono collegamenti al modello originale. Usa il pulsante **Cancella** nella schermata Risultati, che toglie prima i collegamenti e non tocca mai l'originale. Se cancelli a mano, fallo da Esplora file; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali. Su Linux i collegamenti sono collegamenti simbolici, che `rm -r` toglie senza toccare ciò a cui puntano.
+- **Solo Windows e Linux.** Non esiste una versione per macOS: il programma richiede una scheda video NVIDIA. Il supporto a Linux è nuovo (vedi la nota in alto).
 
 ## Licenze e uso corretto
 
@@ -184,7 +195,8 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
 ## Struttura della cartella
 
 ```
-Install.bat, Start.bat   avvio
+Install.bat, Start.bat    installazione e avvio (Windows)
+install.sh, start.sh      installazione e avvio (Linux)
 backend\                  server locale e training (Python)
 frontend\                 interfaccia (React); la versione pronta è in frontend\dist
 vendor\                   tokenizer audio ed encoder audio (scaricati dal programma)

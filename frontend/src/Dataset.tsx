@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { post, duration, minutes, num } from './api'
+import { post, duration, minutes, num, examplePath } from './api'
 import { t, tr } from './i18n'
 import { FolderField } from './Setup'
 
@@ -54,7 +54,7 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
 
       <section className="card">
         <h2>{t('Songs folder', 'Cartella delle canzoni')}</h2>
-        <FolderField value={folder} title={t('Folder with the songs', 'Cartella con le canzoni')} placeholder={t('Example: D:\\music\\my-dataset', 'Esempio: D:\\musica\\mio-dataset')} onChange={v => { setFolder(v); read(v) }} />
+        <FolderField value={folder} title={t('Folder with the songs', 'Cartella con le canzoni')} placeholder={examplePath(t('Example: D:\\music\\my-dataset', 'Esempio: D:\\musica\\mio-dataset'), t('Example: /home/you/music/my-dataset', 'Esempio: /home/tu/musica/mio-dataset'))} onChange={v => { setFolder(v); read(v) }} />
         <div className="row">
           <button onClick={() => read(folder)} disabled={busy || !folder}>{busy ? t('Reading…', 'Leggo…') : t('Read the folder again', 'Rileggi la cartella')}</button>
           {scan && <span className="soft">{t(`${usable.length} usable songs out of ${songs.length} · ${minutes(scan.seconds / 60)} of music`,

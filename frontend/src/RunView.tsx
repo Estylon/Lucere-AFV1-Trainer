@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { get, post, num, minutes, stateLabel, tokenizerName } from './api'
+import { get, post, num, minutes, stateLabel, tokenizerName, canOpen } from './api'
 import { t, tr } from './i18n'
 import LossChart from './LossChart'
 
@@ -138,7 +138,7 @@ export default function RunView({ name, refresh, results }: { name: string, refr
           <h3>{t('Models ready', 'Modelli pronti')}</h3>
           <ul className="models">{run.merged.map((m: any) => <li key={m.folder}>
             <div><b>{m.checkpoint}</b> · {t('strength', 'intensità')} {num(m.strength, 2)} · {num(m.gb, 1)} GB<br /><code>{m.folder}</code></div>
-            <div className="row"><button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>
+            <div className="row">{canOpen() && <button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>}
               <button className="danger" onClick={() => { if (confirm(t(`Delete this built model and free ${num(m.gb, 1)} GB? The LoRA file and the original Flash model are not touched; you can build it again in a few seconds.`, `Cancellare questo modello e liberare ${num(m.gb, 1)} GB? Il file del LoRA e il modello originale di Flash non vengono toccati; puoi ricrearlo in pochi secondi.`))) act(() => post('/api/model/delete', { run: run.name, name: m.name })) }}>{t('Delete', 'Cancella')}</button></div>
           </li>)}</ul>
           <p className="soft">{dit ? t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>dit</code> holds the merged LoRA; <code>lm</code> and <code>decoder</code> are links to the originals.</>,
@@ -146,7 +146,9 @@ export default function RunView({ name, refresh, results }: { name: string, refr
             : t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>lm</code> holds the merged LoRA; <code>dit</code> and <code>decoder</code> are links to the originals.</>,
             <>Per generare con il LoRA, indica una di queste cartelle come cartella dei modelli al programma che usi con Flash (per il motore ufficiale: <code>acemusic serve --models "cartella"</code>). Dentro, <code>lm</code> contiene il LoRA fuso; <code>dit</code> e <code>decoder</code> sono collegamenti agli originali.</>)}</p>
         </>}
-        <div className="row"><button onClick={() => post('/api/open', { path: run.folder })}>{t('Open the training folder', 'Apri la cartella del training')}</button></div>
+        {canOpen()
+          ? <div className="row"><button onClick={() => post('/api/open', { path: run.folder })}>{t('Open the training folder', 'Apri la cartella del training')}</button></div>
+          : <p className="soft">{t('Training folder', 'Cartella del training')}: <code>{run.folder}</code></p>}
       </section>}
 
       {run.log && <section className="card"><details><summary>{t('Technical messages', 'Messaggi tecnici')}</summary><pre className="log">{run.log}</pre></details></section>}

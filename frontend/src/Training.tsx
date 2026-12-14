@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { post, num, duration, tokenizerName } from './api'
+import { post, num, duration, tokenizerName, windows } from './api'
 import { t, tr } from './i18n'
 import RunView from './RunView'
 
@@ -12,8 +12,11 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const [starting, setStarting] = useState(false)
 
   if (st.running) return <>
-    <header className="page"><h1>Training</h1><p>{t('You can close this window: the training carries on. Leave the black Start.bat window open; if it gets closed, start the program again: a training that is still running is found and shown here.',
-      'Puoi chiudere questa finestra: il training continua. Lascia aperta la finestra nera di Start.bat; se viene chiusa, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')}</p></header>
+    <header className="page"><h1>Training</h1><p>{windows()
+      ? t('You can close this window: the training carries on. Leave the black Start.bat window open; if it gets closed, start the program again: a training that is still running is found and shown here.',
+        'Puoi chiudere questa finestra: il training continua. Lascia aperta la finestra nera di Start.bat; se viene chiusa, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')
+      : t('You can close this window: the training carries on. Leave the terminal where start.sh runs open; if it gets closed, start the program again: a training that is still running is found and shown here.',
+        'Puoi chiudere questa finestra: il training continua. Lascia aperto il terminale in cui gira start.sh; se viene chiuso, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')}</p></header>
     <RunView name={st.running} refresh={refresh} />
   </>
 

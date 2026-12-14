@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { post, num } from './api'
+import { post, num, canBrowse, examplePath, installFile } from './api'
 import { t, tr } from './i18n'
 
 export function Status({ ok, children }: { ok: boolean | 'busy', children: any }) {
@@ -13,14 +13,16 @@ export function FolderField({ value, onChange, title, placeholder }: { value: st
   if (value !== last) { setLast(value); setText(value) }     // the saved value changed elsewhere
   const browse = async () => {
     setBusy(true)
-    try { const r = await post('/api/pick-folder', { title }); if (r.path) { setText(r.path); onChange(r.path) } } finally { setBusy(false) }
+    try { const r = await post('/api/pick-folder', { title }); if (r.path) { setText(r.path); onChange(r.path) } }
+    catch { /* no folder dialog on this computer: the path is written by hand */ }
+    finally { setBusy(false) }
   }
   return (
     <div className="folder">
       <input value={text} placeholder={placeholder} spellCheck={false} aria-label={title}
         onChange={e => setText(e.target.value)} onBlur={() => text !== value && onChange(text.trim())}
         onKeyDown={e => e.key === 'Enter' && onChange(text.trim())} />
-      <button onClick={browse} disabled={busy}>{busy ? t('Choose in the dialog…', 'Scegli nella finestra…') : t('Browse…', 'Sfoglia…')}</button>
+      {canBrowse() && <button onClick={browse} disabled={busy}>{busy ? t('Choose in the dialog…', 'Scegli nella finestra…') : t('Browse…', 'Sfoglia…')}</button>}
     </div>
   )
 }
@@ -57,9 +59,9 @@ export default function Setup({ st, refresh, next, changed }: any) {
             <>PyTorch {torch.version} vede la scheda <b>{torch.gpu}</b> con {num(torch.vram_gb, 1)} GB di memoria.</>)}</p>
           : <p>{torch.version
             ? t(`PyTorch ${torch.version} is installed but cannot see an NVIDIA graphics card.`, `PyTorch ${torch.version} è installato ma non vede una scheda video NVIDIA.`)
-            : t('PyTorch is not installed.', 'PyTorch non risulta installato.')} {t(<>Close the program, run <b>Install.bat</b>, then open it again.</>, <>Chiudi il programma ed esegui <b>Install.bat</b>, poi riapri.</>)}</p>}
-        <p className="soft">{t('Installed by Install.bat inside the program folder (.venv); nothing else on the computer is touched.',
-          'Installati da Install.bat nella cartella del programma (.venv), senza toccare il resto del computer.')}</p>
+            : t('PyTorch is not installed.', 'PyTorch non risulta installato.')} {t(<>Close the program, run <b>{installFile()}</b>, then open it again.</>, <>Chiudi il programma ed esegui <b>{installFile()}</b>, poi riapri.</>)}</p>}
+        <p className="soft">{t(`Installed by ${installFile()} inside the program folder (.venv); nothing else on the computer is touched.`,
+          `Installati da ${installFile()} nella cartella del programma (.venv), senza toccare il resto del computer.`)}</p>
         <button disabled={checking} onClick={async () => { setChecking(true); await act(() => post('/api/system/refresh')); setChecking(false) }}>
           {checking ? t('Checking…', 'Controllo…') : t('Check again', 'Ricontrolla')}</button>
       </section>
@@ -104,7 +106,7 @@ export default function Setup({ st, refresh, next, changed }: any) {
         <p>{t(<>The folder of the original model, the one holding the <code>lm</code>, <code>dit</code> and <code>decoder</code> subfolders. The program only reads it and never changes it.</>,
           <>La cartella del modello originale, quella che contiene le sottocartelle <code>lm</code>, <code>dit</code> e <code>decoder</code>. Il programma la legge soltanto: non la modifica mai.</>)}</p>
         <FolderField value={m.path} title={t('ACE Music V1 Flash model folder', 'Cartella del modello ACE Music V1 Flash')}
-          placeholder={t('Example: D:\\models\\ACE-Music-V1-Flash', 'Esempio: D:\\modelli\\ACE-Music-V1-Flash')}
+          placeholder={examplePath(t('Example: D:\\models\\ACE-Music-V1-Flash', 'Esempio: D:\\modelli\\ACE-Music-V1-Flash'), t('Example: /home/you/models/ACE-Music-V1-Flash', 'Esempio: /home/tu/modelli/ACE-Music-V1-Flash'))}
           onChange={v => act(() => post('/api/settings', { model_dir: v }))} />
         {m.path && m.problems.length > 0 && <ul className={'problems' + (m.usable ? ' soft' : '')}>{m.problems.map((p: string) => <li key={p}>{tr(p)}</li>)}</ul>}
       </section>

@@ -5,6 +5,12 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **Linux**: `install.sh` and `start.sh` do what `Install.bat` and `Start.bat` do. On Linux a training runs in a
+  session of its own, so Ctrl+C in the terminal, or closing it, stops the program and not the training; a training
+  left running is recognised by its start time, read from `/proc`. "Browse…" uses `zenity` or `kdialog` and is left
+  out where neither is installed (the path is written by hand); "Open folder" uses `xdg-open`. The window opens in
+  Edge, Chrome or Chromium when one is installed; on a machine without a screen the program prints its address and
+  how to reach it over SSH. Not yet run through a complete installation and a training on Linux.
 - **Pause and free VRAM / Reload and continue**: a running training can give the graphics memory back and wait,
   then go on from the same step. The model, the LoRA and the optimizer's state move to main memory during the
   pause; if the card is still full at the reload, the training stays paused and says so. For both kinds of
@@ -38,6 +44,10 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
+- The links inside a built model are made from the full path of the model folder (on Linux a relative path would
+  have given links that point nowhere).
+- The page takes the names of the install and start files, and its example folder paths, from the system the
+  program runs on.
 - **LoRA files carry the name of their training**: `<training folder>_lora-e06.safetensors` instead of
   `lora-e06.safetensors`, so a file copied elsewhere still says where it came from. The name keeps to letters,
   digits, `-` and `_` and to 60 characters. Trainings made before keep their files and still work; one of their

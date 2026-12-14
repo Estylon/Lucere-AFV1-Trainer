@@ -1,10 +1,13 @@
 """Runs: one folder per training under data/runs, a worker process for the one in progress, and merges."""
-import json, os, re, subprocess, sys, threading, time
+import json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
 from . import paths
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# On Linux a worker gets a session of its own, so that Ctrl+C in the terminal, or closing it, does not end the
+# training: the same thing that having no console window does on Windows.
+DETACHED = {} if os.name == 'nt' else dict(start_new_session=True, stdin=subprocess.DEVNULL)
 _worker = None           # (Popen, run name)
 _merges = {}             # (run, checkpoint, strength) -> dict(state, error, folder)
 
@@ -37,10 +40,17 @@ def saved_file(folder, name):
 def process_start(pid):
     """When the process with this id started (an opaque number), or None if no such process is running.
 
-    A process id alone is not enough to recognise a worker: Windows gives the ids of ended processes to new ones.
+    A process id alone is not enough to recognise a worker: the system gives the ids of ended processes to new ones.
     """
     if os.name != 'nt':
-        try:
+        if os.path.exists('/proc/self/stat'):       # Linux: the start time is the 22nd field of /proc/<pid>/stat
+            try:
+                with open(f'/proc/{int(pid)}/stat', encoding='utf-8', errors='replace') as f:
+                    fields = f.read().rpartition(')')[2].split()      # what follows the name, which may hold spaces
+                return None if fields[0] == 'Z' else int(fields[19])   # Z: ended, only its exit code is still kept
+            except (OSError, ValueError, IndexError):
+                return None
+        try:                                        # no /proc: only whether such a process exists
             os.kill(int(pid), 0)
             return 1
         except OSError:
@@ -111,7 +121,8 @@ def start(config):
                HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false')
     worker = 'backend.train_dit' if config.get('target') == 'dit' else 'backend.train'
     proc = subprocess.Popen([sys.executable, '-u', '-m', worker, str(folder)], cwd=str(paths.ROOT), env=env,
-                            stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+                            stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
+                            **DETACHED)
     _worker = (proc, folder.name)
     return folder.name
 
@@ -127,7 +138,13 @@ def stop(force=False):
     elif os.name == 'nt':
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW)
     else:
-        os.kill(pid, 9)
+        try:
+            os.killpg(pid, signal.SIGKILL)        # the worker leads a process group of its own (see DETACHED)
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass                              # it ended in the meantime
 
 
 def pause(on=True):

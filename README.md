@@ -8,27 +8,37 @@ This is an independent community project. It is not made or endorsed by the make
 
 **Status: beta.** It has been developed and used on one computer (Windows 11, RTX 4090). Expect rough edges, and please report what does not work in the [issues](https://github.com/Estylon/Lucere-AFV1-Trainer/issues).
 
+**Linux support is new.** The Linux installer and the Linux parts of the program have not yet been run by the author through a complete installation and a training. If you try it, please report how it went.
+
 The LoRA acts on Flash's language model, the part that *writes* the song (melody, arrangement, vocal delivery, structure). That is the LoRA that carries a voice and a style. A second, experimental kind of LoRA can be trained on the DiT, the part that turns that writing into sound: see [A LoRA for the DiT](#a-lora-for-the-dit-experimental). The decoder is never touched.
 
 ## Requirements
 
-- Windows 10/11, 64-bit
+- Windows 10/11, 64-bit, or 64-bit Linux (x86-64) with the NVIDIA driver installed (`nvidia-smi` must work) and `curl`
 - An NVIDIA graphics card. Developed and tested on Windows 11 with an RTX 4090 (24 GB) only; with less memory you train on shorter songs (the program suggests the limit)
 - About 12 GB of free disk space for the installation, plus about 4 GB for each final model you build (about 6 GB for one built from a DiT LoRA)
 - The **ACE Music V1 Flash** model folder (holding `lm`, `dit`, `decoder`). The program does not download it: you point to it
 
 ## How to use it
 
-1. Double-click **`Install.bat`** (once). It installs, inside the program folder:
+1. Double-click **`Install.bat`** (once). On Linux, open a terminal in the program folder and run `bash install.sh`. It installs, inside the program folder:
    - `uv` (if you do not have it), which fetches Python 3.10 into `.venv`
    - PyTorch with graphics-card support (about 3 GB) and the other libraries
 
    Nothing else on the computer is changed. To uninstall, delete the folder.
-2. Double-click **`Start.bat`**. The program window opens. Leave the black console window open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
+2. Double-click **`Start.bat`** (on Linux: `bash start.sh`). The program window opens. Leave the black console window (on Linux, the terminal) open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
 3. **Setup**: download an audio tokenizer with its button (1.7 GB; there are two to choose from, see below) and choose the Flash model folder. The audio encoder at the bottom of the page (169 MB) is optional: it is needed only to train a LoRA on the DiT.
 4. **Songs**: choose the dataset folder. For each song decide whether it is trained on, kept for validation, or excluded.
 5. **Training**: review the settings (the suggested ones are a good start) and start. While it trains, **Pause and free VRAM** takes the model out of the graphics memory so that you can use the card for something else, and **Reload and continue** takes the training up again from the same step (see below).
 6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
+
+### On Linux
+
+- **The window.** The program opens in Edge, Chrome or Chromium as a plain window if one of them is installed, otherwise in your default browser.
+- **Choosing a folder.** The **Browse…** button uses `zenity` or `kdialog`. Where neither is installed the button is not shown: write or paste the folder's path in the box and press Enter.
+- **A machine without a screen** (reached over SSH). The program prints its address instead of opening a window. On your own computer run `ssh -L 49980:127.0.0.1:49980 <user>@<machine>`, then open `http://127.0.0.1:49980` in a browser (use the port the program printed, if it is another one). Folder paths are written by hand, and "Open folder" is replaced by the folder's path.
+- **Ctrl+C in the terminal, or closing it,** stops the program but not a training that is running: start the program again and it is shown. To stop a training, use its buttons.
+- Folder paths in this page are written the Windows way (`data\runs\...`): on Linux read `/` for `\`.
 
 ### Pausing a training to free the graphics memory
 
@@ -167,8 +177,8 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 - **The audio encoder is not the official one either.** A DiT LoRA learns from latents made by a community encoder, which are close to what Flash's own would give but not identical. Part of what such a LoRA learns may be the encoder's own colour.
 - **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**.
 - **One training at a time.**
-- **Deleting a built model.** Two of its three folders (`dit` and `decoder`, or `lm` and `decoder` for a DiT LoRA) are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals.
-- **Windows only** for now (the installer and the folder picker are Windows-specific).
+- **Deleting a built model.** Two of its three folders (`dit` and `decoder`, or `lm` and `decoder` for a DiT LoRA) are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals. On Linux the links are symbolic links, which `rm -r` removes without touching what they point to.
+- **Windows and Linux only.** There is no macOS version: the program needs an NVIDIA graphics card. Linux support is new (see the note at the top).
 
 ## Licences and fair use
 
@@ -188,7 +198,8 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 ## Folder layout
 
 ```
-Install.bat, Start.bat    setup and launch
+Install.bat, Start.bat    setup and launch (Windows)
+install.sh, start.sh      setup and launch (Linux)
 backend\                  local server and training (Python)
 frontend\                 interface (React); the built version is in frontend\dist
 vendor\                   audio tokenizers and audio encoder (downloaded by the program)
