@@ -5,6 +5,20 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **LoRA for the DiT (experimental)**: the Training page now asks what to train, the language model (as before)
+  or the DiT, the part of Flash that turns the written song into sound. A DiT training converts each song to
+  tokens and to a latent, then trains with flow matching on short random excerpts (12.8 s by default; rank 16,
+  about 7.5 GB of graphics memory, roughly 13 minutes for 15 songs on an RTX 4090). Keeping the best LoRA, the
+  early stop, the chart and "Stop and save" work as for the language model. In our tests its effect on the sound
+  was small; the README says what we measured and heard.
+- **Audio encoder**: an optional download in Setup (AceSpecEncoder V2 by romananderson, Apache-2.0, 169 MB, pinned
+  revision), needed only for DiT trainings. Latents are cached in `data/cache/latents`.
+- **Build model for a DiT LoRA**: a complete Flash folder with the LoRA merged into `dit/weights.safetensors`
+  (about 6 GB; `lm` and `decoder` are links). DiT LoRA files are named `<training folder>_dit_lora-eNN.safetensors`
+  and say `target: dit` in their metadata.
+- `backend/flash_dit.py`: Flash's DiT rebuilt with stock Transformers layers, following the official runtime. On
+  the same inputs its text conditions are identical to the official engine's and its output matches to within
+  rounding.
 - **Keep only the best LoRA** (on by default). With at least one validation song, a LoRA is saved only when the
   held-out songs reach a new best, and the previous best file is deleted: a run ends with a single LoRA. Without
   validation songs, or with the option off, a LoRA is saved every few epochs as before.
@@ -20,7 +34,11 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
-- "Stop and save" with "Keep only the best LoRA" on no longer writes `lora-stopped.safetensors` when a best LoRA
+- **LoRA files carry the name of their training**: `<training folder>_lora-e06.safetensors` instead of
+  `lora-e06.safetensors`, so a file copied elsewhere still says where it came from. The name keeps to letters,
+  digits, `-` and `_` and to 60 characters. Trainings made before keep their files and still work; one of their
+  files renamed by hand to the new form is still listed.
+- "Stop and save" with "Keep only the best LoRA" on no longer writes a `lora-stopped` file when a best LoRA
   is already saved; it reports which file that is.
 - Durations are rounded before being split into minutes and seconds (59.9 s shows as 1:00, not 0:60).
 

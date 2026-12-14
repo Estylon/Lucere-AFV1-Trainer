@@ -3,7 +3,7 @@
   python -m backend.train <run folder>
 
 Reads <run folder>/config.json, turns the songs into tokens (cached), trains a LoRA on Flash's language
-model and writes checkpoints lora-eNN.safetensors into the run folder. Everything the interface shows
+model and writes checkpoints <run folder>_lora-eNN.safetensors into the run folder. Everything the interface shows
 comes from <run folder>/progress.jsonl, one JSON event per line. A file named "stop" in the run folder
 asks for a clean stop: the current state is saved as a checkpoint first.
 """
@@ -170,7 +170,7 @@ def main(folder):
             return out
 
         def save(epoch, step, name=None):
-            name = name or f'lora-e{int(round(epoch)):02d}.safetensors'
+            name = name or jobs.lora_name(run.folder.name, f'e{int(round(epoch)):02d}')
             lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
                                                           trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind))
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
@@ -256,8 +256,8 @@ def main(folder):
         if stopped and keep_best and best['file']:
             run.emit('stopped', message=f'Training stopped: the best LoRA is {best_text}')
         elif stopped:
-            save(seen / len(train), step, 'lora-stopped.safetensors')
-            run.emit('stopped', message='Training stopped: the state reached is saved in lora-stopped.safetensors')
+            name = save(seen / len(train), step, jobs.lora_name(run.folder.name, 'stopped'))
+            run.emit('stopped', message=f'Training stopped: the state reached is saved in {name}')
         elif early:
             message = f'Stopped early: no clear improvement on the held-out songs for {patience:g} epochs'
             run.emit('done', minutes=round((time.time() - t0) / 60, 1), early=True,

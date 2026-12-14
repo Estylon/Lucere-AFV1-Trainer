@@ -38,7 +38,7 @@ const ABOUT: Record<string, () => any> = {
 export default function Setup({ st, refresh, next, changed }: any) {
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
-  const torch = st.system.torch, tk = st.tokenizer, m = st.model
+  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder
   const chosen = tk.items.find((item: any) => item.id === tk.selected)
   const allReady = torch.cuda && tk.ready && m.usable
   const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }
@@ -107,6 +107,23 @@ export default function Setup({ st, refresh, next, changed }: any) {
           placeholder={t('Example: D:\\models\\ACE-Music-V1-Flash', 'Esempio: D:\\modelli\\ACE-Music-V1-Flash')}
           onChange={v => act(() => post('/api/settings', { model_dir: v }))} />
         {m.path && m.problems.length > 0 && <ul className={'problems' + (m.usable ? ' soft' : '')}>{m.problems.map((p: string) => <li key={p}>{tr(p)}</li>)}</ul>}
+      </section>
+
+      <section className="card">
+        <h2>{t('Optional', 'Facoltativo')} · {t('Audio encoder, to train the DiT', 'Encoder audio, per allenare il DiT')} <Status ok={enc.downloading ? 'busy' : enc.ready}>
+          {enc.downloading ? t('downloading', 'scaricamento') : enc.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
+        <p>{t('Needed only for the second kind of LoRA, the one on the DiT: the part of Flash that turns the written music into sound. It turns your songs into the "latents" the DiT paints. To train the usual LoRA (voice, melody, style) you can skip it.',
+          'Serve solo per il secondo tipo di LoRA, quello sul DiT: la parte di Flash che trasforma la musica scritta in suono. Trasforma le tue canzoni nei "latenti" che il DiT dipinge. Per il LoRA di sempre (voce, melodia, stile) puoi saltarlo.')}</p>
+        <p className="soft">{t('Flash\'s own encoder has not been released: this is AceSpecEncoder V2, made by the community and released under the Apache-2.0 licence. The program fetches one model file and one small code file, at a fixed revision that was read before being adopted.',
+          'L\'encoder ufficiale di Flash non è stato pubblicato: questo è AceSpecEncoder V2, fatto dalla comunità e pubblicato con licenza Apache-2.0. Il programma scarica un file di modello e un piccolo file di codice, a una revisione fissa che è stata letta prima di adottarla.')} <span className="repo">{enc.repo}</span></p>
+        {enc.downloading && <>
+          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (enc.bytes || 0) / enc.total)}%` }} /></div>
+          <p className="soft">{num((enc.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(enc.total / 1e6)} MB</p>
+        </>}
+        {!enc.ready && !enc.downloading && <button disabled={!!tk.busy} onClick={() => act(() => post('/api/encoder/download'))}>{t('Download (169 MB)', 'Scarica (169 MB)')}</button>}
+        {enc.error && <pre className="log">{enc.error}</pre>}
+        {m.usable && !m.dit_usable && <p className="warn-text">{t('The dit folder of your Flash model is not complete (weights.safetensors, config.json and the tokenizer folder are needed): a DiT LoRA cannot be trained with it.',
+          'La cartella dit del tuo modello di Flash non è completa (servono weights.safetensors, config.json e la cartella tokenizer): con questa non si può allenare un LoRA del DiT.')}</p>}
       </section>
 
       <div className="actions">

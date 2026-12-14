@@ -17,8 +17,8 @@ export default function Results({ st, selected, setSelected, refresh }: any) {
           const [label, tone] = stateLabel(r.state)
           const last = r.vals[r.vals.length - 1]
           return <button key={r.name} role="tab" aria-selected={selected === r.name} className={'run' + (selected === r.name ? ' on' : '')} onClick={() => setSelected(r.name)}>
-            <b>{r.name}</b><span className={'pill ' + tone}>{label}</span>
-            <small>{new Date(r.created * 1000).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })} · {r.songs.train} {r.songs.train === 1 ? t('song', 'canzone') : t('songs', 'canzoni')} · {r.checkpoints.length} LoRA{last ? ` · ${num(last.train, 2)}` : ''}</small>
+            <b>{r.name}</b>{r.config.target === 'dit' && <span className="pill info">DiT</span>}<span className={'pill ' + tone}>{label}</span>
+            <small>{new Date(r.created * 1000).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })} · {r.songs.train} {r.songs.train === 1 ? t('song', 'canzone') : t('songs', 'canzoni')} · {r.checkpoints.length} LoRA{last ? ` · ${num(last.train, r.config.target === 'dit' ? 3 : 2)}` : ''}</small>
           </button>
         })}
       </div>}

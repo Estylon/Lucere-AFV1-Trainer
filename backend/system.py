@@ -57,6 +57,7 @@ def tokenizer_state():
     """Every tokenizer the program knows, which one new trainings use, and the download in progress if any."""
     busy = _download[1] if _download is not None and _download[0].poll() is None else None
     failed = _download[1] if _download is not None and _download[0].poll() not in (None, 0) else None
+    busy, failed = (None if kind == 'encoder' else kind for kind in (busy, failed))
     chosen = paths.selected_tokenizer()
     items = []
     for kind, spec in paths.TOKENIZERS.items():
@@ -68,26 +69,53 @@ def tokenizer_state():
             bytes=sum(f.stat().st_size for pattern in (spec['weights'], '.cache/huggingface/download/*.incomplete')
                       for f in spec['folder'].glob(pattern)) if busy == kind else None,
             error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed == kind and log.is_file() else None))
-    return dict(selected=chosen, ready=next(i['ready'] for i in items if i['id'] == chosen), busy=busy, items=items)
+    return dict(selected=chosen, ready=next(i['ready'] for i in items if i['id'] == chosen),
+                busy=busy or (_download[1] if _download is not None and _download[0].poll() is None else None), items=items)
+
+
+def _start_download(kind, code):
+    global _download
+    paths.DATA.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen([sys.executable, '-c', code], stdout=open(_download_log(kind), 'w', encoding='utf-8'),
+                            stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'))
+    _download = (proc, kind)
 
 
 def download_tokenizer(kind):
     """Fetch one tokenizer in a helper process: the shared inference code first, then its weights."""
-    global _download
     if kind not in paths.TOKENIZERS:
         raise ValueError('Unknown tokenizer')
     if _download is not None and _download[0].poll() is None:
         return
     spec = paths.TOKENIZERS[kind]
-    paths.DATA.mkdir(parents=True, exist_ok=True)
-    code = ('from huggingface_hub import snapshot_download;'
-            f'snapshot_download({paths.CODE_REPO!r}, revision={paths.CODE_REVISION!r}, local_dir={str(paths.CODE_DIR)!r},'
-            "allow_patterns=['wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md']);"
-            f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
-            f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
-    proc = subprocess.Popen([sys.executable, '-c', code], stdout=open(_download_log(kind), 'w', encoding='utf-8'),
-                            stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'))
-    _download = (proc, kind)
+    _start_download(kind, 'from huggingface_hub import snapshot_download;'
+                    f'snapshot_download({paths.CODE_REPO!r}, revision={paths.CODE_REVISION!r}, local_dir={str(paths.CODE_DIR)!r},'
+                    "allow_patterns=['wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md']);"
+                    f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+                    f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
+
+
+def encoder_state():
+    """The audio encoder used to train the DiT: there or not, and its download if one is running."""
+    spec = paths.ENCODER
+    busy = _download is not None and _download[1] == 'encoder' and _download[0].poll() is None
+    failed = _download is not None and _download[1] == 'encoder' and _download[0].poll() not in (None, 0)
+    log = _download_log('encoder')
+    return dict(label=spec['label'], repo=spec['repo'], folder=str(spec['folder']), total=spec['bytes'],
+                ready=paths.encoder_ready() and not busy, downloading=busy,
+                bytes=sum(f.stat().st_size for pattern in (spec['weights'], '.cache/huggingface/download/*.incomplete')
+                          for f in spec['folder'].glob(pattern)) if busy else None,
+                error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None)
+
+
+def download_encoder():
+    """Fetch the audio encoder (one model file and its Python file) in a helper process, at the reviewed revision."""
+    if _download is not None and _download[0].poll() is None:
+        return
+    spec = paths.ENCODER
+    _start_download('encoder', 'from huggingface_hub import snapshot_download;'
+                    f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+                    f'allow_patterns={[spec["code"], spec["weights"]] + spec["extra"]!r})')
 
 
 # ---------------------------------------------------------------- native dialogs

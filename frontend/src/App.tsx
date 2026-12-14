@@ -30,7 +30,8 @@ export default function App() {
     if (!st || started.current) return
     started.current = true
     const saved = st.settings.form || {}
-    setForm({ ...st.defaults, max_tokens: st.system.suggested_max_tokens, name: '', trigger: '', ...saved })
+    setForm({ ...st.defaults, max_tokens: st.system.suggested_max_tokens, name: '', trigger: '', target: 'lm', ...saved,
+      dit: { ...st.dit_defaults, ...(saved.dit || {}) } })
     const ready = st.system.torch.cuda && st.tokenizer.ready && st.model.usable
     setTab(st.running ? 'training' : ready ? 'dataset' : 'setup')
   }, [st])
@@ -52,7 +53,8 @@ export default function App() {
     { id: 'training', label: 'Training', hint: t('Start and progress', 'Avvio e avanzamento') },
     { id: 'results', label: t('Results', 'Risultati'), hint: t('The LoRAs you made', 'I LoRA ottenuti') },
   ]
-  const ready = { system: !!st.system.torch.cuda, tokenizer: !!st.tokenizer.ready, model: !!st.model.usable }
+  const ready = { system: !!st.system.torch.cuda, tokenizer: !!st.tokenizer.ready, model: !!st.model.usable,
+    encoder: !!st.encoder.ready, dit: !!st.model.dit_usable }
   const songs = (scan?.songs || []).filter((s: any) => !s.problems.length)
   const marks: Record<Tab, string> = {
     setup: ready.system && ready.tokenizer && ready.model ? 'ok' : 'todo',

@@ -10,7 +10,8 @@ const allSeries = () => [
   { key: 'held', name: t('Held-out songs', 'Brani mai studiati'), short: t('held-out', 'mai studiati'), color: 'var(--series-2)' },
 ]
 
-export default function LossChart({ steps, vals }: { steps: any[], vals: any[] }) {
+// fine: the numbers of a DiT training move in the third decimal place
+export default function LossChart({ steps, vals, fine }: { steps: any[], vals: any[], fine?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(720)
   const [hover, setHover] = useState<number | null>(null)
@@ -28,11 +29,11 @@ export default function LossChart({ steps, vals }: { steps: any[], vals: any[] }
   const h = 280, pad = { l: 46, r: 132, t: 14, b: 34 }
   const maxEpoch = Math.max(1, ...vals.map(v => v.epoch), ...steps.map(s => s.epoch))
   let lo = Math.min(...values), hi = Math.max(...values)
-  const margin = Math.max(0.02, (hi - lo) * 0.08); lo -= margin; hi += margin
+  const margin = Math.max(fine ? 0.004 : 0.02, (hi - lo) * 0.08); lo -= margin; hi += margin
   const x = (e: number) => pad.l + (w - pad.l - pad.r) * e / maxEpoch
   const y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - (v - lo) / (hi - lo))
   const path = (pts: [number, number][]) => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${x(a).toFixed(1)},${y(b).toFixed(1)}`).join(' ')
-  const tickStep = [0.02, 0.05, 0.1, 0.2, 0.5, 1].find(s => (hi - lo) / s <= 6) || 1
+  const tickStep = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1].slice(fine ? 0 : 2).find(s => (hi - lo) / s <= 6) || 1
   const ticks: number[] = []; for (let v = Math.ceil(lo / tickStep) * tickStep; v <= hi; v += tickStep) ticks.push(v)
   const epochStep = [1, 2, 5, 10, 20, 50, 100].find(s => maxEpoch / s <= 10) || 100
   const epochs: number[] = []; for (let e = 0; e <= maxEpoch + 1e-9; e += epochStep) epochs.push(e)
@@ -55,9 +56,9 @@ export default function LossChart({ steps, vals }: { steps: any[], vals: any[] }
         {series.map(s => <span key={s.key}><i style={{ background: s.color }} />{s.name}</span>)}
         {steps.length > 1 && <span><i className="thin" />{t('Step by step (while training)', 'Passo per passo (durante lo studio)')}</span>}
       </div>
-      <svg width={w} height={h} role="img" aria-label={t('Music loss over the epochs', 'Perdita sulla musica al passare delle epoche')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+      <svg width={w} height={h} role="img" aria-label={t('Loss over the epochs', 'Perdita al passare delle epoche')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         {ticks.map(t => <g key={t}><line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} className="grid" />
-          <text x={pad.l - 8} y={y(t) + 4} textAnchor="end" className="axis">{num(t, tickStep < 0.1 ? 2 : 1)}</text></g>)}
+          <text x={pad.l - 8} y={y(t) + 4} textAnchor="end" className="axis">{num(t, tickStep < 0.01 ? 3 : tickStep < 0.1 ? 2 : 1)}</text></g>)}
         {epochs.map(e => <text key={e} x={x(e)} y={h - pad.b + 18} textAnchor="middle" className="axis">{e}</text>)}
         <text x={(pad.l + w - pad.r) / 2} y={h - 2} textAnchor="middle" className="axis">{t('epoch', 'epoca')}</text>
         {steps.length > 1 && <path d={path(steps.map(s => [s.epoch, s.loss]))} className="context" />}
@@ -68,7 +69,7 @@ export default function LossChart({ steps, vals }: { steps: any[], vals: any[] }
             {pts.length <= 40 && pts.map(v => <circle key={v.epoch} cx={x(v.epoch)} cy={y(v[s.key])} r={4} fill={s.color} stroke="var(--card)" strokeWidth={2} />)}
           </g>
         })}
-        {ends.map(e => <text key={e.key} x={w - pad.r + 10} y={e.py + 4} className="endlabel">{e.short} {num(e.value, 2)}</text>)}
+        {ends.map(e => <text key={e.key} x={w - pad.r + 10} y={e.py + 4} className="endlabel">{e.short} {num(e.value, fine ? 3 : 2)}</text>)}
         {near && <g>
           <line x1={x(near.epoch)} x2={x(near.epoch)} y1={pad.t} y2={h - pad.b} className="cross" />
           {series.filter(s => near[s.key] != null).map(s => <circle key={s.key} cx={x(near.epoch)} cy={y(near[s.key])} r={5.5} fill={s.color} stroke="var(--card)" strokeWidth={2} />)}
@@ -76,7 +77,7 @@ export default function LossChart({ steps, vals }: { steps: any[], vals: any[] }
       </svg>
       {near && <div className="tip" style={{ left: Math.min(w - pad.r - 190, Math.max(pad.l, x(near.epoch) + 12)), top: pad.t + 30 }}>
         <b>{t('Epoch', 'Epoca')} {num(near.epoch, near.epoch % 1 ? 1 : 0)}</b>
-        {series.filter(s => near[s.key] != null).map(s => <div key={s.key}><i style={{ background: s.color }} />{s.name}<span>{num(near[s.key], 3)}</span></div>)}
+        {series.filter(s => near[s.key] != null).map(s => <div key={s.key}><i style={{ background: s.color }} />{s.name}<span>{num(near[s.key], fine ? 4 : 3)}</span></div>)}
       </div>}
     </div>
   )

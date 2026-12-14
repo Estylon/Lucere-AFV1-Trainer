@@ -8,7 +8,7 @@ Programma con interfaccia grafica per allenare un **LoRA** sul modello [ACE Musi
 
 **Stato: beta.** È stato sviluppato e usato su un solo computer (Windows 11, RTX 4090). Aspettati qualche spigolo, e segnala quello che non funziona nelle [issue](https://github.com/Estylon/Lucere-AFV1-Trainer/issues).
 
-Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive* la canzone (melodia, arrangiamento, modo di cantare, struttura). Le parti che trasformano la scrittura in suono (DiT e decoder) non vengono toccate.
+Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive* la canzone (melodia, arrangiamento, modo di cantare, struttura). È questo il LoRA che porta una voce e uno stile. Un secondo tipo di LoRA, sperimentale, si può allenare sul DiT, la parte che trasforma la scrittura in suono: vedi [Un LoRA per il DiT](#un-lora-per-il-dit-sperimentale). Il decoder non viene mai toccato.
 
 ## Cosa serve
 
@@ -24,14 +24,14 @@ Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive*
    - PyTorch con supporto alla scheda video (circa 3 GB) e le altre librerie
    Non modifica nient'altro sul computer. Per disinstallare basta cancellare la cartella.
 2. Doppio clic su **`Start.bat`**. Si apre la finestra del programma. La finestra nera va lasciata aperta. Se viene chiusa durante un training, riavvia il programma: un training ancora in corso viene ritrovato e mostrato.
-3. **Preparazione**: scarica un tokenizer audio con il suo pulsante (1,7 GB; ce ne sono due tra cui scegliere, vedi sotto) e indica la cartella del modello Flash.
+3. **Preparazione**: scarica un tokenizer audio con il suo pulsante (1,7 GB; ce ne sono due tra cui scegliere, vedi sotto) e indica la cartella del modello Flash. L'encoder audio in fondo alla pagina (169 MB) è facoltativo: serve solo per allenare un LoRA sul DiT.
 4. **Canzoni**: scegli la cartella del dataset. Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia.
 6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), oppure premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro.
 
 ### Cosa conservare e cosa si può cancellare
 
-Il risultato di un training è il **file del LoRA** (`lora-eNN.safetensors`): circa 120 MB a rank 32, il doppio a rank 64. È l'unica cosa da conservare.
+Il risultato di un training è il **file del LoRA**, che prende il nome dalla cartella del training e dall'epoca (`Mio-Training_lora-e06.safetensors`): circa 120 MB a rank 32, il doppio a rank 64. È l'unica cosa da conservare.
 
 [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) carica il file del LoRA così com'è e aggiunge da solo la sua parola chiave alla descrizione. Il motore ufficiale da solo non sa caricare un LoRA sopra il modello: per quello si crea un modello con il LoRA fuso dentro. Richiede pochi secondi e circa 4 GB. Un modello creato è usa e getta: cancellalo dalla schermata Risultati quando hai finito e ricrealo quando ti serve. Dalla stessa schermata si cancellano i LoRA salvati che non userai; quello più vicino alla verifica migliore sui brani mai studiati è segnalato.
 
@@ -104,7 +104,7 @@ La durata viene letta dall'audio. Una canzone senza descrizione in nessuno di qu
 
 1. Ogni canzone viene convertita in "token musicali" (25 al secondo), la stessa lingua in cui Flash scrive la musica. Il risultato viene messo da parte in `data\tokens`, quindi si calcola una volta sola.
 2. Al modello viene mostrato ciò che vedrebbe durante una generazione (descrizione, testo, piano con BPM e tonalità) e gli si chiede di prevedere i token della canzone vera. A ogni errore il LoRA viene corretto un po'.
-3. Ogni tot epoche viene misurato l'andamento. Con **Tieni solo il LoRA migliore** (acceso in partenza, serve almeno una canzone di verifica) un LoRA (`lora-eNN.safetensors`) viene salvato solo quando i brani mai studiati migliorano, e il precedente viene cancellato; spento, viene salvato un LoRA ogni tot epoche.
+3. Ogni tot epoche viene misurato l'andamento. Con **Tieni solo il LoRA migliore** (acceso in partenza, serve almeno una canzone di verifica) un LoRA (`<nome del training>_lora-eNN.safetensors`) viene salvato solo quando i brani mai studiati migliorano, e il precedente viene cancellato; spento, viene salvato un LoRA ogni tot epoche.
 4. Con **Ferma se non migliora per (epoche)** (6 in partenza, 0 = mai) il training si chiude in anticipo quando i brani mai studiati non migliorano almeno del minimo impostato nelle impostazioni avanzate (0,01) per quelle epoche.
 
 Nel grafico, **Brani studiati** è l'errore sulle canzoni del training; **Brani mai studiati** è l'errore sulle canzoni di verifica. Se il primo scende e il secondo risale, il modello sta imparando le canzoni a memoria: meglio usare un LoRA di un'epoca precedente. Il giudizio finale va comunque dato a orecchio.
@@ -127,12 +127,35 @@ Le percentuali sono dell'autore (22,8% contro 16,0% su 20 canzoni) e nostre (22,
 
 Ogni LoRA salvato registra con quale tokenizer è stato allenato (`tokenizer` nei metadati del file).
 
+## Un LoRA per il DiT (sperimentale)
+
+Flash crea una canzone in due passi: il modello di linguaggio la scrive come token musicali, poi il DiT trasforma quei token in suono. Nella pagina Training scegli per quale dei due è il LoRA. **Allena prima il LoRA del modello di linguaggio**: è quello che cambia di più ciò che senti. Un LoRA del DiT ritocca soltanto il modo in cui la canzone scritta viene resa in suono.
+
+Cosa serve, oltre al resto:
+
+- **L'encoder audio** (pagina Preparazione, 169 MB). Per insegnare al DiT, ogni registrazione va trasformata nel "latente" che il DiT dipinge, e l'encoder ufficiale di Flash non è stato pubblicato. Il programma usa *AceSpecEncoder V2*, un encoder della comunità (Apache-2.0), scaricato a una revisione fissa. Il suo codice è un solo file Python, letto prima di adottarlo; il programma carica quel file e nient'altro dal suo repository.
+- La cartella `dit` completa del modello Flash (`weights.safetensors`, `config.json`, `tokenizer`).
+
+Come si allena: ogni canzone diventa token (come per l'altro LoRA) e un latente (conservato in `data\cache\latents`). Al DiT vengono poi mostrati brevi estratti presi a caso (12,8 secondi se non cambi nulla), ciascuno mescolato a del rumore, e gli si chiede di ritrovare il suono vero a partire da token, descrizione e testo della canzone: flow matching, lo stesso modo in cui è stato allenato il modello. Un'epoca sono tanti estratti quanti ne servono per coprire una volta ogni canzone da studiare. Con le impostazioni proposte usa circa 7,5 GB di memoria video e impiega più o meno 13 minuti per 15 canzoni (4 epoche) su una RTX 4090. La parola chiave non viene usata: il DiT legge la descrizione che il modello di linguaggio scrive per sé, e quella non la contiene mai. Indica per ogni canzone con testo la sua `language`: senza, il training del DiT assume l'inglese.
+
+Cosa aspettarsi, dalle nostre prove (due dataset da 13 e 16 canzoni, una canzone di verifica ciascuno, rank 16):
+
+- Il numero dei brani mai studiati è sceso del 15-20%, quasi tutto nella prima epoca; le successive hanno aggiunto poco.
+- Rendendo in suono la canzone di verifica a partire dai suoi stessi token, il risultato è venuto più vicino alla registrazione in modo misurabile, ma di poco, e circa metà di quel guadagno era un cambio fisso di tono e volume (un po' più di acuti, un po' più forte, un'immagine stereo leggermente più stretta).
+- All'ascolto, a intensità 1 il suono è rimasto pulito e il cambiamento era difficile da notare; a 2 c'erano artefatti; a 3 è diventato metallico. Da solo non ha portato il timbro di una voce.
+
+Come si usa: nessun programma carica ancora un LoRA del DiT come file, nemmeno [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio). Nella pagina Risultati, **Crea modello** produce una cartella Flash completa con il LoRA fuso dentro `dit\weights.safetensors` (circa 6 GB; `lm` e `decoder` sono collegamenti agli originali), da indicare come cartella dei modelli al programma con cui generi. Una cartella contiene un solo LoRA fuso: per unirlo a un LoRA del modello di linguaggio, carica quello come file in un programma che usa la cartella creata come modello (Lucere Frequenza Studio accetta un'altra cartella dei modelli con `--models "<cartella creata>"`; non abbiamo ancora provato le due cose insieme lì).
+
+Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a rank 16). Le sue chiavi sono i nomi dei tensori modificati in `dit/weights.safetensors` seguiti da `.A` e `.B`; i metadati indicano `target: dit`, rank, alpha, e il tokenizer e l'encoder con cui è stato allenato. `backend/flash_dit.py` ricostruisce il DiT con i livelli standard di Transformers seguendo il motore ufficiale; sugli stessi ingressi il suo risultato ha coinciso con quello del motore ufficiale a meno degli arrotondamenti.
+
 ## Limiti da conoscere
 
 - **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa uno dei due tokenizer della comunità che lo imitano (vedi [I due tokenizer](#i-due-tokenizer)). I token che producono sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
 - **Canzoni lunghe.** Con 24 GB entrano circa 5 minuti di canzone; il resto del brano viene ignorato. Con meno memoria il limite scende.
+- **Nemmeno l'encoder audio è quello ufficiale.** Un LoRA del DiT impara da latenti fatti da un encoder della comunità, vicini a quelli che darebbe l'encoder di Flash ma non identici. Parte di ciò che un LoRA così impara può essere il colore dell'encoder stesso.
+- **Un LoRA del DiT si usa attraverso un modello creato.** Nessun programma lo carica ancora come file.
 - **Un training alla volta.**
-- **Cancellare un modello creato.** Le sue cartelle `dit` e `decoder` sono collegamenti al modello originale. Usa il pulsante **Cancella** nella schermata Risultati, che toglie prima i collegamenti e non tocca mai l'originale. Se cancelli a mano, fallo da Esplora file; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
+- **Cancellare un modello creato.** Due delle sue tre cartelle (`dit` e `decoder`, oppure `lm` e `decoder` per un LoRA del DiT) sono collegamenti al modello originale. Usa il pulsante **Cancella** nella schermata Risultati, che toglie prima i collegamenti e non tocca mai l'originale. Se cancelli a mano, fallo da Esplora file; evita strumenti da riga di comando che seguono i collegamenti (come `rm -rf` in Git Bash), perché potrebbero cancellare gli originali.
 
 ## Licenze e uso corretto
 
@@ -146,6 +169,7 @@ Ogni LoRA salvato registra con quale tokenizer è stato allenato (`tokenizer` ne
   - *Flash Audio Tokenizer v1* (`HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer` su Hugging Face) è pubblicato con la ACE Music v1 Flash Community License, e il suo autore lo condivide solo per ricerca, studio e progetti personali. È un riallenamento del WannabeTokenizer V3, quindi valgono anche le condizioni qui sotto.
   - *WannabeTokenizer V3* (`ManyOtherFunctions/Yue2-WannabeTokenizer`) non indica una licenza nella sua pagina. Si basa su YuE2, i cui pesi hanno licenza **CC BY-NC 4.0**: consideralo non commerciale. Il piccolo codice di lettura usato da entrambi i tokenizer viene da questo repository.
   - Se queste condizioni si estendano a un LoRA allenato sui loro token non è stabilito; per un uso commerciale, dai per scontato che possano.
+- **L'encoder audio.** *AceSpecEncoder V2* (`romananderson/ACE-Music-V1-Flash-utils` su Hugging Face) non è incluso; viene scaricato a una revisione fissa quando premi il suo pulsante, ed è pubblicato dal suo autore con licenza Apache 2.0.
 - **Le tue canzoni.** Allena solo su musica che hai il diritto di usare in questo modo.
 
 ## Struttura della cartella
@@ -154,9 +178,10 @@ Ogni LoRA salvato registra con quale tokenizer è stato allenato (`tokenizer` ne
 Install.bat, Start.bat   avvio
 backend\                  server locale e training (Python)
 frontend\                 interfaccia (React); la versione pronta è in frontend\dist
-vendor\                   tokenizer audio (scaricati dal programma)
+vendor\                   tokenizer audio ed encoder audio (scaricati dal programma)
 data\cache\tokens         token delle canzoni già convertite
-data\runs\<nome>          un training: config.json, progress.jsonl, lora-*.safetensors, models\
+data\cache\latents        latenti delle canzoni già convertite (solo per il training del DiT)
+data\runs\<nome>          un training: config.json, progress.jsonl, <nome>_lora-*.safetensors, models\
 ```
 
 Il programma ascolta solo su `127.0.0.1` (non è raggiungibile da altri computer). Per ricostruire l'interfaccia dopo una modifica: `cd frontend`, poi `npm install` e `npm run build`.

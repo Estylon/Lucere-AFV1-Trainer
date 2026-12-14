@@ -4,23 +4,28 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-from . import dataset, flash_lm, jobs, paths, system, tokens
+from . import dataset, flash_dit, flash_lm, jobs, paths, system, tokens
 
 DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7,
                 keep_best=True, patience=6, min_delta=0.01)
+# For a LoRA on the DiT: an epoch is one pass over every song in excerpts of `window` seconds, and the numbers move less.
+DIT_DEFAULTS = dict(rank=16, alpha=16, lr=1e-4, epochs=4, save_every=1, val_every=1, seed=7, keep_best=True, patience=2,
+                    min_delta=0.002, window=12.8)
 
 
 def model_state():
     folder = paths.load_settings().get('model_dir') or ''
     return dict(path=folder, problems=flash_lm.check_model_dir(folder) if folder else ['Choose the model folder'],
-                usable=bool(folder) and not [p for p in flash_lm.check_model_dir(folder) if not p.startswith('Missing folder')])
+                usable=bool(folder) and not [p for p in flash_lm.check_model_dir(folder) if not p.startswith('Missing folder')],
+                dit_usable=bool(folder) and not flash_dit.check_model_dir(folder))
 
 
 def state():
     torch = system.torch_info()
     return dict(system=dict(python=sys.version.split()[0], torch=torch, gpu=system.gpu_now(),
                             suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb'))),
-                tokenizer=system.tokenizer_state(), model=model_state(), settings=paths.load_settings(), defaults=DEFAULTS,
+                tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), model=model_state(),
+                settings=paths.load_settings(), defaults=DEFAULTS, dit_defaults=DIT_DEFAULTS,
                 running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
 
 
@@ -54,10 +59,26 @@ def start_training(body):
                           role='held' if item.get('role') == 'held' else 'train'))
     if not any(s['role'] == 'train' for s in songs):
         raise ValueError('No usable song to train on')
+    name = body.get('name') or Path(body.get('dataset_dir') or 'training').name
+    if body.get('target') == 'dit':
+        if not model['dit_usable']:
+            raise ValueError('The dit folder of the Flash model is not complete')
+        if not paths.encoder_ready():
+            raise ValueError('The audio encoder is not installed yet')
+        form = body.get('dit') or {}
+        number = lambda key, kind, low, high: min(high, max(low, kind(DIT_DEFAULTS[key] if form.get(key) in (None, '') else form[key])))
+        rank = number('rank', int, 1, 128)
+        return jobs.start(dict(
+            name=name, target='dit', model_dir=model['path'], dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind,
+            rank=rank, alpha=number('alpha', float, 0.1, 512) if form.get('alpha_custom') and form.get('alpha') else float(rank),
+            lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 0.25, 200), save_every=number('save_every', float, 0.25, 200),
+            val_every=number('val_every', float, 0.25, 200), window=round(number('window', float, 4, 40) * 25), seed=number('seed', int, 0, 999999),
+            keep_best=bool(DIT_DEFAULTS['keep_best'] if form.get('keep_best') is None else form['keep_best']),
+            patience=0.0 if form.get('patience') == 0 else number('patience', float, 0.25, 200), min_delta=number('min_delta', float, 0.0, 1.0)))
     # a field left empty in the form falls back to the suggested value
     number = lambda key, kind, low, high: min(high, max(low, kind(DEFAULTS[key] if body.get(key) in (None, '') else body[key])))
     rank = number('rank', int, 1, 256)
-    config = dict(name=body.get('name') or Path(body.get('dataset_dir') or 'training').name, model_dir=model['path'],
+    config = dict(name=name, model_dir=model['path'],
                   dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind, trigger=str(body.get('trigger') or '').strip()[:40],
                   rank=rank, alpha=number('alpha', float, 0.1, 512) if body.get('alpha') else float(rank),
                   dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
@@ -142,6 +163,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/tokenizer/download':
                 system.download_tokenizer(str(body.get('id') or paths.selected_tokenizer()))
                 return self.reply(200, system.tokenizer_state())
+            if path == '/api/encoder/download':
+                system.download_encoder()
+                return self.reply(200, system.encoder_state())
             if path == '/api/system/refresh':
                 return self.reply(200, system.torch_info(refresh=True))
             if path == '/api/train/start':

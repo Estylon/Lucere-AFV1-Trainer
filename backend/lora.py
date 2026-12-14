@@ -77,6 +77,31 @@ def save_lora(params, path, meta):
     save_file({k: v.detach().cpu().contiguous() for k, v in params.items()}, str(path), metadata={k: str(v) for k, v in meta.items()})
 
 
+def link_parts(model_dir, out_dir, parts):
+    """Make the given subfolders of a built model point at the original ones (junctions on Windows): no copy."""
+    for part in parts:
+        if (model_dir / part).is_dir() and not (out_dir / part).exists():
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', str(out_dir / part), str(model_dir / part)], check=True, capture_output=True)
+            else:
+                os.symlink(model_dir / part, out_dir / part, target_is_directory=True)
+
+
+def write_notice(model_dir, out_dir, changed, lora_name, count, part, strength):
+    """What the model's licence asks of anyone who passes a modified copy on: its text, a NOTICE, and a statement of what changed."""
+    for item in model_dir.iterdir():
+        if item.is_file() and item.name.upper().startswith('LICENSE'):
+            shutil.copy2(item, out_dir / item.name)
+    (out_dir / 'NOTICE').write_text(FLASH_NOTICE + '\n', encoding='utf-8')
+    (out_dir / 'README.md').write_text(
+        '# ACE Music v1 Flash with a LoRA merged in\n\n'
+        'This folder is based on [ACE Music](https://acemusic.ai) v1 Flash and was built with Lucere AFV1 Trainer.\n\n'
+        f'**Modified file:** `{changed}`. The LoRA `{lora_name}` was merged into {count} weight matrices of the '
+        f'{part} at strength {float(strength):g}. Every other file is an unchanged copy of, or a link to, the original model.\n\n'
+        'It is a Model Derivative under the ACE Music v1 Flash Community License Agreement (see `LICENSE`), including its Acceptable Use Policy. '
+        'If you pass this folder on, keep `LICENSE`, `NOTICE` and this file with it.\n', encoding='utf-8')
+
+
 def merge(model_dir, lora_path, out_dir, strength=1.0):
     """A complete Flash model folder with the LoRA baked into the language model.
 
@@ -112,24 +137,8 @@ def merge(model_dir, lora_path, out_dir, strength=1.0):
         state[target] = (w.double() + lora[key + '/B'].double() @ lora[key + '/A'].double() * scale).to(w.dtype)
         count += 1
     save_file(state, str(out_dir / 'lm' / 'model.safetensors'), metadata=base_meta)
-    for part in ('dit', 'decoder'):
-        if (model_dir / part).is_dir() and not (out_dir / part).exists():
-            if os.name == 'nt':
-                subprocess.run(['cmd', '/c', 'mklink', '/J', str(out_dir / part), str(model_dir / part)], check=True, capture_output=True)
-            else:
-                os.symlink(model_dir / part, out_dir / part, target_is_directory=True)
-    for item in model_dir.iterdir():
-        if item.is_file() and item.name.upper().startswith('LICENSE'):
-            shutil.copy2(item, out_dir / item.name)
-    # What the model's licence asks of anyone who passes a modified copy on: its text, a NOTICE, and a statement of what changed.
-    (out_dir / 'NOTICE').write_text(FLASH_NOTICE + '\n', encoding='utf-8')
-    (out_dir / 'README.md').write_text(
-        '# ACE Music v1 Flash with a LoRA merged in\n\n'
-        'This folder is based on [ACE Music](https://acemusic.ai) v1 Flash and was built with Lucere AFV1 Trainer.\n\n'
-        f'**Modified file:** `lm/model.safetensors`. The LoRA `{Path(lora_path).name}` was merged into {count} weight matrices of the '
-        f'language model at strength {float(strength):g}. Every other file is an unchanged copy of, or a link to, the original model.\n\n'
-        'It is a Model Derivative under the ACE Music v1 Flash Community License Agreement (see `LICENSE`), including its Acceptable Use Policy. '
-        'If you pass this folder on, keep `LICENSE`, `NOTICE` and this file with it.\n', encoding='utf-8')
+    link_parts(model_dir, out_dir, ('dit', 'decoder'))
+    write_notice(model_dir, out_dir, 'lm/model.safetensors', Path(lora_path).name, count, 'language model', strength)
     return count
 
 

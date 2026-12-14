@@ -13,6 +13,27 @@ def safe_name(text):
     return re.sub(r'[^A-Za-z0-9_.-]+', '-', str(text)).strip('-.')[:60] or 'training'
 
 
+def lora_name(run, tag, part=''):
+    """The file a run saves a LoRA in: "<run folder>_lora-<tag>.safetensors" ("<run folder>_dit_lora-<tag>" for the DiT).
+
+    The run's name comes first, so the file still says which training made it once it is copied somewhere else.
+    Only letters, digits, "-" and "_", and at most 60 characters before the extension: what Lucere Frequenza Studio
+    accepts as the name of an imported LoRA.
+    """
+    prefix = re.sub(r'[^A-Za-z0-9_-]+', '-', str(run)).strip('-_')[:42 if part else 46] or 'training'
+    return f'{prefix}_{part}_lora-{tag}.safetensors' if part else f'{prefix}_lora-{tag}.safetensors'
+
+
+def saved_file(folder, name):
+    """A saved LoRA of a run, by the name its event gives. Runs made before the run's name went into the file wrote
+    "lora-<tag>.safetensors": one of those renamed by hand to the newer name is still found. None if it is gone."""
+    if (folder / name).is_file():
+        return name
+    old = re.fullmatch(r'lora-([A-Za-z0-9]+)\.safetensors', name)
+    renamed = lora_name(folder.name, old.group(1)) if old else None
+    return renamed if renamed and (folder / renamed).is_file() else None
+
+
 def process_start(pid):
     """When the process with this id started (an opaque number), or None if no such process is running.
 
@@ -88,7 +109,8 @@ def start(config):
     (folder / 'config.json').write_text(json.dumps(config, indent=1, ensure_ascii=False), encoding='utf-8')
     env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', PYTHONUTF8='1', PYTHONIOENCODING='utf-8',
                HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false')
-    proc = subprocess.Popen([sys.executable, '-u', '-m', 'backend.train', str(folder)], cwd=str(paths.ROOT), env=env,
+    worker = 'backend.train_dit' if config.get('target') == 'dit' else 'backend.train'
+    proc = subprocess.Popen([sys.executable, '-u', '-m', worker, str(folder)], cwd=str(paths.ROOT), env=env,
                             stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
     _worker = (proc, folder.name)
     return folder.name
@@ -137,8 +159,8 @@ def summary(folder, detail=False, live=...):
                songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs'])),
                stage=stage, step=step, gpu=start_ev, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
                minutes=(last('done') or {}).get('minutes'),
-               checkpoints=[dict(file=e['file'], epoch=e['epoch'], step=e['step'], mb=round((folder / e['file']).stat().st_size / 1e6))
-                            for e in ev if e['t'] == 'saved' and (folder / e['file']).is_file()],
+               checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=round((folder / file).stat().st_size / 1e6))
+                            for e in ev if e['t'] == 'saved' for file in [saved_file(folder, e['file'])] if file],
                vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held') if k in e} for e in ev if e['t'] == 'val'],
                skipped=[dict(name=e['name'], reason=e['reason']) for e in ev if e['t'] == 'skip'],
                tokenized=[e for e in ev if e['t'] == 'tokenize'][-1:] or None,
@@ -164,9 +186,13 @@ def merged(folder):
     out = []
     root = Path(folder) / 'models'
     for f in sorted(root.iterdir()) if root.exists() else []:
-        if (f / 'lm' / 'model.safetensors').is_file() and (f / 'info.json').is_file():
-            out.append(dict(json.loads((f / 'info.json').read_text(encoding='utf-8')), folder=str(f), name=f.name,
-                            gb=round((f / 'lm' / 'model.safetensors').stat().st_size / 1e9, 1)))
+        if not (f / 'info.json').is_file():
+            continue
+        info = json.loads((f / 'info.json').read_text(encoding='utf-8'))
+        # the one file a build writes new: the language model's weights, or the DiT's
+        new = f / ('dit/weights.safetensors' if info.get('target') == 'dit' else 'lm/model.safetensors')
+        if new.is_file():
+            out.append(dict(info, folder=str(f), name=f.name, gb=round(new.stat().st_size / 1e9, 1)))
     return out
 
 
@@ -174,7 +200,7 @@ def delete_checkpoint(run, file):
     """Delete one saved LoRA of a run. Models already built from it keep working."""
     folder = paths.RUNS / safe_name(run)
     target = folder / Path(str(file)).name
-    if not re.fullmatch(r'lora-[A-Za-z0-9]+\.safetensors', target.name) or not target.is_file():
+    if not re.fullmatch(r'(?:[A-Za-z0-9_-]+_)?lora-[A-Za-z0-9]+\.safetensors', target.name) or not target.is_file():
         raise ValueError('Checkpoint not found')
     if any(k[0] == folder.name and k[1] == target.name and v['state'] == 'running' for k, v in _merges.items()):
         raise ValueError('A model is being built from this LoRA: wait for it to finish')
@@ -182,7 +208,7 @@ def delete_checkpoint(run, file):
 
 
 def delete_model(run, name):
-    """Delete one built model of a run (about 4 GB). The original model its links point to is left alone."""
+    """Delete one built model of a run (4 to 6 GB). The original model its links point to is left alone."""
     from . import lora
     folder = paths.RUNS / safe_name(run)
     target = folder / 'models' / Path(str(name)).name
@@ -212,9 +238,11 @@ def merge(run, checkpoint, strength, model_dir):
     _merges[key] = dict(state='running', error=None, folder=str(out))
 
     def work():
-        code = ('import sys,json;from pathlib import Path;from backend import lora;'
-                'n=lora.merge(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4]));'
-                'Path(sys.argv[3],"info.json").write_text(json.dumps(dict(checkpoint=Path(sys.argv[2]).name,strength=float(sys.argv[4]),weights=n)))')
+        # a LoRA says in its own file which part of Flash it is for
+        code = ('import sys,json;from pathlib import Path;from safetensors import safe_open;from backend import lora,flash_dit;'
+                'f=safe_open(sys.argv[2],"pt");target="dit" if (f.metadata() or {}).get("target")=="dit" else "lm";del f;'
+                'n=(flash_dit if target=="dit" else lora).merge(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4]));'
+                'Path(sys.argv[3],"info.json").write_text(json.dumps(dict(checkpoint=Path(sys.argv[2]).name,strength=float(sys.argv[4]),weights=n,target=target)))')
         r = subprocess.run([sys.executable, '-c', code, str(model_dir), str(source), str(out), str(strength)], cwd=str(paths.ROOT),
                            capture_output=True, text=True, creationflags=NO_WINDOW)
         _merges[key] = dict(state='done' if r.returncode == 0 else 'error', error=None if r.returncode == 0 else (r.stderr or r.stdout)[-500:], folder=str(out))

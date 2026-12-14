@@ -23,9 +23,13 @@ export default function RunView({ name, refresh, results }: { name: string, refr
   const STAGES: Record<string, string> = {
     tokens: t('Converting the songs to tokens', 'Converto le canzoni in token'), tokenizer: t('Loading the audio tokenizer', 'Carico il tokenizer audio'),
     model: t('Loading the Flash model', 'Carico il modello di Flash'), training: t('Training in progress', 'Training in corso'),
+    latents: t('Converting the songs to latents', 'Converto le canzoni in latenti'), encoder: t('Loading the audio encoder', "Carico l'encoder audio"),
+    conditions: t('Reading captions and lyrics', 'Leggo descrizioni e testi'),
   }
   const [label, tone] = stateLabel(run.state)
   const c = run.config, s = run.step, live = run.state === 'running'
+  const dit = c.target === 'dit'                 // a LoRA for the DiT (sound) instead of the language model
+  const digits = dit ? 3 : 2
   const stage = run.stage?.stage
   const tok = run.tokenized?.[0]
   const first = run.vals[0], last = run.vals[run.vals.length - 1]
@@ -47,7 +51,9 @@ export default function RunView({ name, refresh, results }: { name: string, refr
       <section className="card">
         <h2>{run.name} <span className={'pill ' + tone}>{label}</span></h2>
         <p className="soft">{run.songs.train === 1 ? t('1 song trained on', '1 canzone studiata') : t(`${run.songs.train} songs trained on`, `${run.songs.train} canzoni studiate`)}{run.songs.held ? t(` · ${run.songs.held} for validation`, ` · ${run.songs.held} di verifica`) : ''} · rank {c.rank} · {num(c.epochs)} {t('epochs', 'epoche')} · {t('learning rate', 'velocità di apprendimento')} {c.lr}
-          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}</p>
+          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {dit
+            ? t(`DiT · excerpts of ${num(c.window / 25, 1)} s`, `DiT · estratti di ${num(c.window / 25, 1)} s`)
+            : t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}</p>
 
         {live && <>
           <p className="stage">{STAGES[stage] || t('Preparing', 'Preparazione')}{stopping ? t(' · stop requested, saving and closing…', ' · arresto richiesto, salvo e chiudo…') : ''}</p>
@@ -55,10 +61,10 @@ export default function RunView({ name, refresh, results }: { name: string, refr
             <p className="soft">{t(`Song ${tok.i} of ${tok.n}`, `Canzone ${tok.i} di ${tok.n}`)}: {tok.name}</p></>}
           {stage === 'training' && s && <>
             <div className="bar"><i style={{ width: `${100 * s.step / s.total}%` }} /></div>
-            <p className="soft">{t(`Step ${num(s.step)} of ${num(s.total)} · epoch ${num(s.epoch, 1)} · about ${minutes(s.eta_min)} left · ${num(s.tok_s)} tokens per second · memory in use ${num(s.reserved_gb, 1)} GB${vram ? ` of ${num(vram, 1)}` : ''}`,
-              `Passo ${num(s.step)} di ${num(s.total)} · epoca ${num(s.epoch, 1)} · mancano circa ${minutes(s.eta_min)} · ${num(s.tok_s)} token al secondo · memoria usata ${num(s.reserved_gb, 1)} GB${vram ? ` su ${num(vram, 1)}` : ''}`)}</p>
-            {vram && s.reserved_gb > vram && <p className="warn-text">{t('The memory needed is more than the card has: training slows down a lot. Stop it and start again with a lower maximum length.',
-              'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con una lunghezza massima più bassa.')}</p>}
+            <p className="soft">{t(`Step ${num(s.step)} of ${num(s.total)} · epoch ${num(s.epoch, 1)} · about ${minutes(s.eta_min)} left · ${dit ? `${num(s.tok_s / 25, 1)} seconds of music per second` : `${num(s.tok_s)} tokens per second`} · memory in use ${num(s.reserved_gb, 1)} GB${vram ? ` of ${num(vram, 1)}` : ''}`,
+              `Passo ${num(s.step)} di ${num(s.total)} · epoca ${num(s.epoch, 1)} · mancano circa ${minutes(s.eta_min)} · ${dit ? `${num(s.tok_s / 25, 1)} secondi di musica al secondo` : `${num(s.tok_s)} token al secondo`} · memoria usata ${num(s.reserved_gb, 1)} GB${vram ? ` su ${num(vram, 1)}` : ''}`)}</p>
+            {vram && s.reserved_gb > vram && <p className="warn-text">{t(dit ? 'The memory needed is more than the card has: training slows down a lot. Stop it and start again with shorter excerpts.' : 'The memory needed is more than the card has: training slows down a lot. Stop it and start again with a lower maximum length.',
+              dit ? 'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con estratti più corti.' : 'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con una lunghezza massima più bassa.')}</p>}
           </>}
           {stage === 'training' && !s && <p className="soft">{t('First check in progress, then the training steps begin…', 'Prima verifica in corso, poi partono i passi di training…')}</p>}
           <div className="row">
@@ -78,15 +84,16 @@ export default function RunView({ name, refresh, results }: { name: string, refr
       <section className="card">
         <h2>{t('How it is learning', 'Come sta imparando')}</h2>
         {first && last && <div className="facts">
-          <div className="fact"><span>{t('Trained songs', 'Brani studiati')}</span><b>{num(first.train, 2)} → {num(last.train, 2)}</b></div>
-          {last.held != null && <div className="fact"><span>{t('Held-out songs', 'Brani mai studiati')}</span><b>{num(first.held, 2)} → {num(last.held, 2)}</b></div>}
+          <div className="fact"><span>{t('Trained songs', 'Brani studiati')}</span><b>{num(first.train, digits)} → {num(last.train, digits)}</b></div>
+          {last.held != null && <div className="fact"><span>{t('Held-out songs', 'Brani mai studiati')}</span><b>{num(first.held, digits)} → {num(last.held, digits)}</b></div>}
         </div>}
-        <LossChart steps={run.steps || []} vals={run.vals} />
-        <p className="soft">{t('The number is how "surprised" the model is by the music: the lower it is, the more natural the music seems to it. If "trained songs" keeps falling while "held-out songs" stops falling or rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick.',
+        <LossChart steps={dit ? [] : run.steps || []} vals={run.vals} fine={dit} />
+        <p className="soft">{dit ? t('The number is how far the sound the model paints is from the real recording, measured every time on the same excerpts with the same noise: the lower, the closer. It moves little (a few hundredths over a whole training). If "trained songs" keeps falling while "held-out songs" stops falling or rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick.',
+          'Il numero dice quanto il suono dipinto dal modello è lontano dalla registrazione vera, misurato ogni volta sugli stessi estratti con lo stesso rumore: più è basso, più è vicino. Si muove poco (qualche centesimo in tutto un training). Se "brani studiati" scende ma "brani mai studiati" smette di scendere o risale, il modello sta imparando le canzoni a memoria: conviene usare un LoRA di un\'epoca precedente.') : t('The number is how "surprised" the model is by the music: the lower it is, the more natural the music seems to it. If "trained songs" keeps falling while "held-out songs" stops falling or rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick.',
           'Il numero dice quanto il modello "si sorprende" davanti alla musica: più è basso, più la trova naturale. Se "brani studiati" scende ma "brani mai studiati" smette di scendere o risale, il modello sta imparando le canzoni a memoria: conviene usare un LoRA di un\'epoca precedente.')}</p>
         {run.vals.length > 0 && <details><summary>{t('Table of the checks', 'Tabella delle verifiche')}</summary>
           <table className="plain"><thead><tr><th>{t('Epoch', 'Epoca')}</th><th className="r">{t('Trained songs', 'Brani studiati')}</th>{last.held != null && <th className="r">{t('Held-out songs', 'Brani mai studiati')}</th>}</tr></thead>
-            <tbody>{run.vals.map((v: any) => <tr key={v.step}><td>{epoch(v.epoch)}</td><td className="r">{num(v.train, 3)}</td>{last.held != null && <td className="r">{v.held != null ? num(v.held, 3) : '—'}</td>}</tr>)}</tbody></table>
+            <tbody>{run.vals.map((v: any) => <tr key={v.step}><td>{epoch(v.epoch)}</td><td className="r">{num(v.train, digits + 1)}</td>{last.held != null && <td className="r">{v.held != null ? num(v.held, digits + 1) : '—'}</td>}</tr>)}</tbody></table>
         </details>}
       </section>
 
@@ -94,10 +101,14 @@ export default function RunView({ name, refresh, results }: { name: string, refr
         <h2>{t('Saved LoRAs', 'LoRA salvati')}</h2>
         {!run.checkpoints.length && <p className="soft">{t('Nothing saved yet.', 'Ancora nessun salvataggio.')}</p>}
         {run.checkpoints.length > 0 && <>
-          <p className="soft">{t(<>Each row is the LoRA at one point of the training: a small file, and the only thing you need to keep. <a href="https://github.com/Estylon/Lucere-Frequenza-Studio" target="_blank" rel="noreferrer">Lucere Frequenza Studio</a> loads the file as it is (Load LoRA) and adds its trigger word by itself. The official engine alone cannot load a LoRA: for it, "Build model" makes a complete Flash folder with that LoRA merged in. It takes a few seconds and about 4 GB, and you can delete it and build it again whenever you like.</>,
+          {dit && <><p className="soft">{t(<>Each row is the LoRA at one point of the training: a small file, and the only thing you need to keep. It changes the DiT, the part of Flash that turns the written song into sound. No program loads a DiT LoRA as a file yet (Lucere Frequenza Studio included): "Build model" makes a complete Flash model folder with the LoRA merged in (about 6 GB, rebuilt in a minute from the small file), to give as the models folder to the program you use with Flash.</>,
+            <>Ogni riga è il LoRA a un certo punto del training: un file piccolo, ed è l'unica cosa da conservare. Modifica il DiT, la parte di Flash che trasforma la canzone scritta in suono. Nessun programma carica ancora un LoRA del DiT come file (nemmeno Lucere Frequenza Studio): "Crea modello" produce una cartella modello completa di Flash con il LoRA fuso dentro (circa 6 GB, si ricrea in un minuto dal file piccolo), da indicare come cartella dei modelli al programma che usi con Flash.</>)}</p>
+          <p className="soft">{t('Strength 1 is the LoRA as trained, and in our listening tests it was the clean one: the change is small. At 2 we heard artifacts, at 3 the sound turned metallic. Its effect is on the sound; a voice and a style come from a language-model LoRA.',
+            'L\'intensità 1 è il LoRA così com\'è, e nelle nostre prove di ascolto è quella pulita: il cambiamento è piccolo. A 2 abbiamo sentito artefatti, a 3 il suono è diventato metallico. Il suo effetto è sul suono; una voce e uno stile arrivano da un LoRA del modello di linguaggio.')}</p></>}
+          {!dit && <><p className="soft">{t(<>Each row is the LoRA at one point of the training: a small file, and the only thing you need to keep. <a href="https://github.com/Estylon/Lucere-Frequenza-Studio" target="_blank" rel="noreferrer">Lucere Frequenza Studio</a> loads the file as it is (Load LoRA) and adds its trigger word by itself. The official engine alone cannot load a LoRA: for it, "Build model" makes a complete Flash folder with that LoRA merged in. It takes a few seconds and about 4 GB, and you can delete it and build it again whenever you like.</>,
             <>Ogni riga è il LoRA a un certo punto del training: un file piccolo, ed è l'unica cosa da conservare. <a href="https://github.com/Estylon/Lucere-Frequenza-Studio" target="_blank" rel="noreferrer">Lucere Frequenza Studio</a> carica il file così com'è (Carica LoRA) e aggiunge da solo la sua parola chiave. Il motore ufficiale da solo non sa caricare un LoRA: per quello, "Crea modello" produce una cartella completa di Flash con quel LoRA fuso dentro. Richiede pochi secondi e circa 4 GB, e si può cancellare e ricreare quando vuoi.</>)}</p>
           <p className="soft">{t('Strength 1 is the LoRA as trained. Higher values push its effect, but they also make the model drop the lyrics: in our tests the words held up to about 1.2, from 1.5 the voice drifted into wordless singing, and near 3 songs failed to generate. Raise it in small steps and listen.',
-            'L\'intensità 1 è il LoRA così com\'è. Valori più alti ne accentuano l\'effetto, ma fanno anche perdere il testo: nelle nostre prove le parole hanno retto fino a circa 1,2, da 1,5 la voce scivolava in vocalizzi senza parole e vicino a 3 le canzoni non venivano generate. Alzala a piccoli passi e ascolta.')}</p>
+            'L\'intensità 1 è il LoRA così com\'è. Valori più alti ne accentuano l\'effetto, ma fanno anche perdere il testo: nelle nostre prove le parole hanno retto fino a circa 1,2, da 1,5 la voce scivolava in vocalizzi senza parole e vicino a 3 le canzoni non venivano generate. Alzala a piccoli passi e ascolta.')}</p></>}
           <table className="plain checkpoints"><thead><tr><th>LoRA</th><th className="r">{t('Epoch', 'Epoca')}</th><th className="r">{t('Size', 'Peso')}</th><th>{t('Strength', 'Intensità')}</th><th></th></tr></thead>
             <tbody>{run.checkpoints.map((k: any) => <tr key={k.file}>
               <td><code>{k.file}</code>{k.file === bestFile && <> <span className="pill good" title={t('The save closest to the check where the held-out songs scored best', 'Il salvataggio più vicino alla verifica in cui i brani mai studiati sono andati meglio')}>{t('best check', 'verifica migliore')}</span></>}</td>
@@ -119,7 +130,9 @@ export default function RunView({ name, refresh, results }: { name: string, refr
             <div className="row"><button onClick={() => post('/api/open', { path: m.folder })}>{t('Open folder', 'Apri cartella')}</button>
               <button className="danger" onClick={() => { if (confirm(t(`Delete this built model and free ${num(m.gb, 1)} GB? The LoRA file and the original Flash model are not touched; you can build it again in a few seconds.`, `Cancellare questo modello e liberare ${num(m.gb, 1)} GB? Il file del LoRA e il modello originale di Flash non vengono toccati; puoi ricrearlo in pochi secondi.`))) act(() => post('/api/model/delete', { run: run.name, name: m.name })) }}>{t('Delete', 'Cancella')}</button></div>
           </li>)}</ul>
-          <p className="soft">{t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>lm</code> holds the merged LoRA; <code>dit</code> and <code>decoder</code> are links to the originals.</>,
+          <p className="soft">{dit ? t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>dit</code> holds the merged LoRA; <code>lm</code> and <code>decoder</code> are links to the originals.</>,
+            <>Per generare con il LoRA, indica una di queste cartelle come cartella dei modelli al programma che usi con Flash (per il motore ufficiale: <code>acemusic serve --models "cartella"</code>). Dentro, <code>dit</code> contiene il LoRA fuso; <code>lm</code> e <code>decoder</code> sono collegamenti agli originali.</>)
+            : t(<>To generate with the LoRA, give one of these folders as the models folder to the program you use with Flash (for the official engine: <code>acemusic serve --models "folder"</code>). Inside, <code>lm</code> holds the merged LoRA; <code>dit</code> and <code>decoder</code> are links to the originals.</>,
             <>Per generare con il LoRA, indica una di queste cartelle come cartella dei modelli al programma che usi con Flash (per il motore ufficiale: <code>acemusic serve --models "cartella"</code>). Dentro, <code>lm</code> contiene il LoRA fuso; <code>dit</code> e <code>decoder</code> sono collegamenti agli originali.</>)}</p>
         </>}
         <div className="row"><button onClick={() => post('/api/open', { path: run.folder })}>{t('Open the training folder', 'Apri la cartella del training')}</button></div>

@@ -20,15 +20,23 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const usable = (scan?.songs || []).filter((s: any) => !s.problems.length)
   const role = (s: any) => roles[s.path] || 'train'
   const train = usable.filter((s: any) => role(s) === 'train'), held = usable.filter((s: any) => role(s) === 'held')
+  const dit = form.target === 'dit'
+  const f = dit ? form.dit : form                       // the DiT has its own settings, kept apart from the language model's
+  const update = (patch: any) => (dit ? updateForm({ dit: { ...form.dit, ...patch } }) : updateForm(patch))
   const blockers = [
     !ready.system && [t('PyTorch cannot see the graphics card', 'PyTorch non vede la scheda video'), 'setup'],
     !ready.tokenizer && [t('The audio tokenizer is not installed', 'Il tokenizer audio non è installato'), 'setup'],
     !ready.model && [t('The Flash model folder is missing', 'Manca la cartella del modello di Flash'), 'setup'],
+    dit && !ready.encoder && [t('The audio encoder is not installed', "L'encoder audio non è installato"), 'setup'],
+    dit && ready.model && !ready.dit && [t('The dit folder of the Flash model is not complete', 'La cartella dit del modello di Flash non è completa'), 'setup'],
     !train.length && [t('No song to train on', 'Nessuna canzone da studiare'), 'dataset'],
   ].filter(Boolean) as [string, string][]
   const number = (key: string, min: number, max: number, step: number | string = 1) =>
-    <input type="number" min={min} max={max} step={step} value={form[key]} onChange={e => updateForm({ [key]: e.target.value === '' ? '' : Number(e.target.value) })} />
-  const steps = Math.ceil(train.length * (Number(form.epochs) || 0) / Math.max(1, Number(form.accum) || 1))
+    <input type="number" min={min} max={max} step={step} value={f[key]} onChange={e => update({ [key]: e.target.value === '' ? '' : Number(e.target.value) })} />
+  const excerpt = Math.max(4, Number(f.window) || 0)     // seconds
+  const steps = dit
+    ? Math.ceil(train.reduce((sum: number, s: any) => sum + Math.max(1, Math.round((s.seconds || 0) / excerpt)), 0) * (Number(f.epochs) || 0))
+    : Math.ceil(train.length * (Number(form.epochs) || 0) / Math.max(1, Number(form.accum) || 1))
   const limit = ((Number(form.max_tokens) || 0) - 1200) / 25
   const limitText = limit > 0 ? duration(limit) : '0:00'
   const last = st.runs[0]
@@ -36,7 +44,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const start = async () => {
     setStarting(true); setError('')
     try {
-      await post('/api/train/start', { ...form, alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder,
+      await post('/api/train/start', { ...form, target: dit ? 'dit' : 'lm', alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder,
         songs: [...train, ...held].map((s: any) => ({ path: s.path, role: role(s) })) })
       await refresh()
     } catch (e: any) { setError(tr(e.message)) } finally { setStarting(false) }
@@ -49,8 +57,48 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
       {last && last.state !== 'running' && <div className="banner">{t('Last training', 'Ultimo training')}: <b>{last.name}</b>. <button className="link" onClick={() => openRun(last.name)}>{t('See the results', 'Vedi i risultati')}</button></div>}
 
       <section className="card">
+        <h2>{t('What to train', 'Cosa allenare')}</h2>
+        <div className="choices" role="radiogroup" aria-label={t('What to train', 'Cosa allenare')}>
+          <div className={'choice' + (!dit ? ' on' : '')}>
+            <label className="pick"><input type="radio" name="target" checked={!dit} onChange={() => updateForm({ target: 'lm' })} />
+              <b>{t('Language model', 'Modello di linguaggio')}</b><span className="pill good">{t('start here', 'parti da qui')}</span></label>
+            <p className="soft">{t('The part of Flash that writes the song. This LoRA is what carries a voice, a way of singing, melodies and a style. Lucere Frequenza Studio loads the file as it is.',
+              'La parte di Flash che scrive la canzone. È questo LoRA a portare una voce, un modo di cantare, le melodie e uno stile. Lucere Frequenza Studio carica il file così com\'è.')}</p>
+          </div>
+          <div className={'choice' + (dit ? ' on' : '')}>
+            <label className="pick"><input type="radio" name="target" checked={dit} onChange={() => updateForm({ target: 'dit' })} />
+              <b>DiT</b><span className="pill warn">{t('experimental', 'sperimentale')}</span></label>
+            <p className="soft">{t('The part of Flash that turns the written song into sound. In our tests this LoRA changed the sound only a little (tone, brightness, a small step towards the recordings): it does not bring a voice by itself. To use it you build a model folder from it in the Results tab. It needs the audio encoder (Setup tab).',
+              'La parte di Flash che trasforma la canzone scritta in suono. Nelle nostre prove questo LoRA ha cambiato il suono solo di poco (timbro generale, brillantezza, un piccolo passo verso le registrazioni): da solo non porta una voce. Per usarlo si crea una cartella modello dalla scheda Risultati. Richiede l\'encoder audio (scheda Preparazione).')}</p>
+          </div>
+        </div>
+      </section>
+
+      <section className="card">
         <h2>{t('Settings', 'Impostazioni')}</h2>
-        <div className="grid">
+        {dit ? <div className="grid">
+          <Field label={t('Training name', 'Nome del training')} hint={t('Becomes the name of the folder with the results.', 'Diventa il nome della cartella con i risultati.')}>
+            <input value={form.name} placeholder={scan ? scan.folder.split(/[\\/]/).pop() : 'my-lora'} onChange={e => updateForm({ name: e.target.value })} spellCheck={false} /></Field>
+          <Field label={t('Epochs', 'Epoche')} hint={t('How many times every song is covered, a short excerpt at a time. 3 to 6 is usually enough: in our tests nearly all of the improvement on the held-out songs came in the first one or two.',
+            'Quante volte ogni canzone viene ripassata, un breve estratto alla volta. Di solito bastano 3-6: nelle nostre prove quasi tutto il miglioramento sui brani mai studiati è arrivato nella prima o nelle prime due.')}>{number('epochs', 0.25, 200, 'any')}</Field>
+          <Field label={t('LoRA size (rank)', 'Grandezza del LoRA (rank)')} hint={t('How much it can learn. 16 is the tested value (a file of about 63 MB).', 'Quanto può imparare. 16 è il valore collaudato (un file di circa 63 MB).')}>{number('rank', 1, 128)}</Field>
+          <Field label={t('Learning rate', 'Velocità di apprendimento')} hint={t('How much it corrects at each step. 0.0001 is the tested value.', 'Quanto corregge a ogni passo. 0,0001 è il valore collaudato.')}>{number('lr', 0.000001, 0.01, 'any')}</Field>
+          <Field label={t('Excerpt length (seconds)', 'Lunghezza degli estratti (secondi)')} hint={t('The DiT studies short excerpts taken at random, not whole songs. 12.8 is the tested value; longer excerpts need more card memory and more time per step.',
+            'Il DiT studia brevi estratti presi a caso, non canzoni intere. 12,8 è il valore collaudato; estratti più lunghi chiedono più memoria alla scheda e più tempo per passo.')}>{number('window', 4, 40, 'any')}</Field>
+          <Field label={t('Keep only the best LoRA', 'Tieni solo il LoRA migliore')} hint={held.length
+            ? t('A LoRA is saved only when the held-out songs reach a new best, and the previous one is deleted. Off: one LoRA every few epochs, as set below.',
+              'Il LoRA viene salvato solo quando i brani mai studiati migliorano, e il precedente viene cancellato. Spento: un LoRA ogni tot epoche, come impostato sotto.')
+            : t('Needs at least one validation song (Songs tab): without one, a LoRA is saved every few epochs.',
+              'Serve almeno una canzone di verifica (scheda Canzoni): senza, viene salvato un LoRA ogni tot epoche.')}>
+            <div className="inline"><input type="checkbox" checked={!!f.keep_best} onChange={e => update({ keep_best: e.target.checked })} aria-label={t('Keep only the best LoRA', 'Tieni solo il LoRA migliore')} /></div></Field>
+          <Field label={t('Stop if no improvement for (epochs)', 'Ferma se non migliora per (epoche)')} hint={held.length
+            ? t('Ends the training early when the held-out songs have not improved clearly for this many epochs. 0 = never stop early.',
+              'Chiude il training in anticipo se i brani mai studiati non migliorano in modo evidente per queste epoche. 0 = non fermare mai in anticipo.')
+            : t('Needs at least one validation song (Songs tab).', 'Serve almeno una canzone di verifica (scheda Canzoni).')}>{number('patience', 0, 200, 'any')}</Field>
+          {!(f.keep_best && held.length > 0) && <Field label={t('Save a LoRA every (epochs)', 'Salva un LoRA ogni (epoche)')} hint={t('Each save is a file of about 63 MB at rank 16; the ones you do not use can be deleted from the Results tab.',
+            'Ogni salvataggio è un file di circa 63 MB a rank 16; quelli che non usi si possono cancellare dalla scheda Risultati.')}>{number('save_every', 0.25, 200, 'any')}</Field>}
+          <Field label={t('Check every (epochs)', 'Verifica ogni (epoche)')} hint={t('How often progress is measured, always on the same excerpts. Each check takes a few seconds per song.', 'Ogni quanto misurare i progressi, sempre sugli stessi estratti. Ogni verifica costa qualche secondo per canzone.')}>{number('val_every', 0.25, 200, 'any')}</Field>
+        </div> : <div className="grid">
           <Field label={t('Training name', 'Nome del training')} hint={t('Becomes the name of the folder with the results.', 'Diventa il nome della cartella con i risultati.')}>
             <input value={form.name} placeholder={scan ? scan.folder.split(/[\\/]/).pop() : 'my-lora'} onChange={e => updateForm({ name: e.target.value })} spellCheck={false} /></Field>
           <Field label={t('Epochs', 'Epoche')} hint={t('How many times the model goes over all the songs. Few songs: 20-30. Many songs (100 or more): 4-8.',
@@ -76,17 +124,17 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <Field label={t('Check every (epochs)', 'Verifica ogni (epoche)')} hint={t('How often progress is measured. Each check takes some tens of seconds.', 'Ogni quanto misurare i progressi. Ogni verifica costa qualche decina di secondi.')}>{number('val_every', 1, 500)}</Field>
           <Field label={t('Songs per step', 'Canzoni per passo')} hint={t('1 = one correction after every song (more corrections, best with few songs). 4 = steadier corrections, for large datasets.',
             '1 = una correzione dopo ogni canzone (più correzioni, consigliato con poche canzoni). 4 = correzioni più stabili, per dataset grandi.')}>{number('accum', 1, 16)}</Field>
-        </div>
+        </div>}
         <details>
           <summary>{t('Advanced settings', 'Impostazioni avanzate')}</summary>
           <div className="grid">
-            <Field label="Dropout" hint={t('A small dose of randomness that reduces memorising. 0.05 is the tested value.', 'Piccola dose di casualità che riduce l\'imparare a memoria. 0,05 è il valore collaudato.')}>{number('dropout', 0, 0.5, 0.01)}</Field>
-            <Field label={t('Clear improvement (minimum)', 'Miglioramento evidente (minimo)')} hint={t('How much the held-out number must fall to count as an improvement for the early stop. 0.01 is a good start.',
-              'Di quanto deve scendere il numero dei brani mai studiati perché conti come miglioramento per lo stop anticipato. 0,01 va bene per iniziare.')}>{number('min_delta', 0, 1, 0.005)}</Field>
+            {!dit && <Field label="Dropout" hint={t('A small dose of randomness that reduces memorising. 0.05 is the tested value.', 'Piccola dose di casualità che riduce l\'imparare a memoria. 0,05 è il valore collaudato.')}>{number('dropout', 0, 0.5, 0.01)}</Field>}
+            <Field label={t('Clear improvement (minimum)', 'Miglioramento evidente (minimo)')} hint={t(`How much the held-out number must fall to count as an improvement for the early stop. ${dit ? '0.002' : '0.01'} is a good start.`,
+              `Di quanto deve scendere il numero dei brani mai studiati perché conti come miglioramento per lo stop anticipato. ${dit ? '0,002' : '0,01'} va bene per iniziare.`)}>{number('min_delta', 0, 1, 'any')}</Field>
             <Field label={t('Random seed', 'Seme casuale')} hint={t('The same seed and settings give the same training.', 'Stesso seme e stesse impostazioni danno lo stesso training.')}>{number('seed', 0, 999999)}</Field>
             <Field label="Alpha" hint={t('How strongly the LoRA acts. Normally equal to the rank: leave it off to use that value.', 'Forza con cui il LoRA agisce. Di norma uguale al rank: lascia spento per usare quel valore.')}>
-              <div className="inline"><input type="checkbox" checked={!!form.alpha_custom} onChange={e => updateForm({ alpha_custom: e.target.checked })} aria-label={t('Use an alpha different from the rank', 'Usa un alpha diverso dal rank')} />
-                <input type="number" min={0.1} max={512} step="any" disabled={!form.alpha_custom} value={form.alpha_custom ? form.alpha : form.rank} onChange={e => updateForm({ alpha: Number(e.target.value) })} /></div></Field>
+              <div className="inline"><input type="checkbox" checked={!!f.alpha_custom} onChange={e => update({ alpha_custom: e.target.checked })} aria-label={t('Use an alpha different from the rank', 'Usa un alpha diverso dal rank')} />
+                <input type="number" min={0.1} max={512} step="any" disabled={!f.alpha_custom} value={f.alpha_custom ? f.alpha : f.rank} onChange={e => update({ alpha: Number(e.target.value) })} /></div></Field>
           </div>
         </details>
       </section>
@@ -95,14 +143,19 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         <h2>{t('Summary', 'Riepilogo')}</h2>
         <p>{t(<><b>{train.length}</b> songs to train on{held.length ? <>, <b>{held.length}</b> for validation</> : ', none for validation'} · <b>{num(steps)}</b> correction steps in all</>,
           <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
-          {form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
-          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b></p>
+          {dit ? t(` · excerpts of ${num(excerpt, 1)} s`, ` · estratti di ${num(excerpt, 1)} s`)
+            : form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
+          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{dit && <> · encoder <b>{st.encoder.label}</b></>}</p>
+        {dit && <p className="soft">{t('The trigger word is not used here: the DiT reads the description the language model writes for itself, and that one never contains it.',
+          'La parola chiave qui non si usa: il DiT legge la descrizione che il modello di linguaggio scrive per sé, e quella non la contiene mai.')}</p>}
         {train.length > 0 && !held.length && <p className="warn-text">{t('Without a validation song there is no way to tell whether the model learns the style or memorises the songs. You can set one in the Songs tab.',
           'Senza una canzone di verifica non si può capire se il modello impara lo stile o le canzoni a memoria. Puoi impostarne una nella scheda Canzoni.')}</p>}
         {blockers.length > 0 && <ul className="problems">{blockers.map(([text, tab]) => <li key={text}>{text} <button className="link" onClick={() => goto(tab)}>{t('Fix', 'Sistema')}</button></li>)}</ul>}
         <div className="actions">
           <button className="primary big" disabled={blockers.length > 0 || starting} onClick={start}>{starting ? t('Starting…', 'Avvio…') : t('Start training', 'Avvia il training')}</button>
-          <span className="soft">{t('First the songs are converted to tokens (once per song), then training begins.', 'Prima converte le canzoni in token (una volta sola per canzone), poi parte lo studio.')}</span>
+          <span className="soft">{dit
+            ? t('First the songs are converted to tokens and to latents (once per song), then training begins.', 'Prima converte le canzoni in token e in latenti (una volta sola per canzone), poi parte lo studio.')
+            : t('First the songs are converted to tokens (once per song), then training begins.', 'Prima converte le canzoni in token (una volta sola per canzone), poi parte lo studio.')}</span>
         </div>
       </section>
     </>
