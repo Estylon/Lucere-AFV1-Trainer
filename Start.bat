@@ -7,5 +7,5 @@ if not exist ".venv\Scripts\python.exe" (
   call "%~dp0Install.bat"
   if errorlevel 1 exit /b 1
 )
-".venv\Scripts\python.exe" -m backend.app
+".venv\Scripts\python.exe" -m backend.app %*
 if errorlevel 1 pause

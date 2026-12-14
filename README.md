@@ -36,7 +36,8 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 
 - **The window.** The program opens in Edge, Chrome or Chromium as a plain window if one of them is installed, otherwise in your default browser.
 - **Choosing a folder.** The **Browse…** button uses `zenity` or `kdialog`. Where neither is installed the button is not shown: write or paste the folder's path in the box and press Enter.
-- **A machine without a screen** (reached over SSH). The program prints its address instead of opening a window. On your own computer run `ssh -L 49980:127.0.0.1:49980 <user>@<machine>`, then open `http://127.0.0.1:49980` in a browser (use the port the program printed, if it is another one). Folder paths are written by hand, and "Open folder" is replaced by the folder's path.
+- **A machine without a screen** (reached over SSH). The program prints its address instead of opening a window. On your own computer run `ssh -L 49980:127.0.0.1:49980 <user>@<machine>`, then open `http://127.0.0.1:49980` in a browser, written exactly like that (use the port the program printed, if it is another one). Folder paths are written by hand, and "Open folder" is replaced by the folder's path.
+- **A cloud machine, or another computer of yours.** Reached through any other address (the one a cloud provider gives for a port, a tunnel, the machine's network address), the program answers `forbidden`: by default it lets in only its own computer. Start it with `bash start.sh --remote`: it then listens on every network address of the machine and prints an address that ends with `?key=...`. Open that address, putting the machine's or the provider's address in place of `127.0.0.1` and keeping `/?key=...` at the end; the browser remembers the key after the first page. Whoever has the key can use the program (choose folders on that machine, start and stop trainings), so do not share the address; the key changes at every start. Over plain `http` the key is not encrypted on the way: prefer the provider's `https` address or the SSH tunnel above. To keep a port of your choice: `bash start.sh 8000 --remote`.
 - **Ctrl+C in the terminal, or closing it,** stops the program but not a training that is running: start the program again and it is shown. To stop a training, use its buttons.
 - Folder paths in this page are written the Windows way (`data\runs\...`): on Linux read `/` for `\`.
 
@@ -208,4 +209,4 @@ data\cache\latents        latents of the songs already converted (DiT training o
 data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, models\
 ```
 
-The program listens on `127.0.0.1` only (it cannot be reached from other computers). To rebuild the interface after a change: `cd frontend`, then `npm install` and `npm run build`.
+The program listens on `127.0.0.1` only (it cannot be reached from other computers), unless it is started with `--remote` (see "On Linux"; `Start.bat --remote` does the same on Windows). To rebuild the interface after a change: `cd frontend`, then `npm install` and `npm run build`.

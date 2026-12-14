@@ -1,10 +1,15 @@
 """The local server behind the interface: JSON API on 127.0.0.1 plus the built React page."""
-import json, mimetypes, sys, time
+import hmac, json, mimetypes, sys, time
+from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, urlsplit, parse_qs, unquote
 
 from . import dataset, flash_dit, flash_lm, jobs, paths, system, tokens
+
+# Remote access (start with --remote): the key every request must then carry. None = this machine only.
+ACCESS = dict(key=None)
+COOKIE = 'lucere_key'
 
 DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7,
                 keep_best=True, patience=6, min_delta=0.01)
@@ -111,13 +116,49 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         """Only this machine's own page may talk to the server (a web site open in the browser may not)."""
-        host = (self.headers.get('Host') or '').split(':')[0]
-        return host in ('127.0.0.1', 'localhost')
+        try:
+            host = urlsplit('//' + (self.headers.get('Host') or '')).hostname
+        except ValueError:
+            return False
+        return host in ('127.0.0.1', 'localhost', '::1')
+
+    def allowed(self):
+        """Without remote access, the address asked for decides (see local). With it, the address says nothing
+        about who is asking, so every request must carry the key, in the cookie the first page sets."""
+        if ACCESS['key'] is None:
+            return self.local()
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie') or '')
+        except Exception:
+            return False
+        given = cookie[COOKIE].value if COOKIE in cookie else ''
+        return hmac.compare_digest(given.encode(), ACCESS['key'].encode())
+
+    def refuse(self):
+        """Say why, in words someone looking at the answer in a browser can act on."""
+        if ACCESS['key'] is None:
+            why = ('forbidden: this program answers only on its own computer, at http://127.0.0.1:%d . To reach it '
+                   'from another computer or through a cloud address, start it with --remote '
+                   '(Linux: bash start.sh --remote) and open the address it prints.' % self.server.server_address[1])
+        else:
+            why = ('forbidden: this address needs the access key. Open the full address printed in the terminal '
+                   'where the program was started: it ends with ?key=...')
+        return self.reply(403, dict(error=why))
 
     def do_GET(self):
-        if not self.local():
-            return self.reply(403, dict(error='forbidden'))
         url = urlparse(self.path); path = unquote(url.path)
+        if ACCESS['key'] is not None:
+            given = parse_qs(url.query).get('key', [''])[0]
+            if given and hmac.compare_digest(given.encode(), ACCESS['key'].encode()):
+                # the address with the key: keep it in a cookie and show the same page without it in the address
+                self.send_response(303)
+                self.send_header('Location', './' + path.rsplit('/', 1)[1])
+                self.send_header('Set-Cookie', f'{COOKIE}={ACCESS["key"]}; Path=/; HttpOnly; SameSite=Lax')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', '0')
+                return self.end_headers()
+        if not self.allowed():
+            return self.refuse()
         try:
             if path == '/api/state':
                 return self.reply(200, state())
@@ -143,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, target.read_bytes(), kind + ('; charset=utf-8' if kind.startswith('text/') else ''))
 
     def do_POST(self):
-        if not self.local() or self.headers.get('X-Lucere-Trainer') != '1':
+        if not self.allowed():
+            return self.refuse()
+        if self.headers.get('X-Lucere-Trainer') != '1':
             return self.reply(403, dict(error='forbidden'))
         path = urlparse(self.path).path
         try:
@@ -200,5 +243,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, dict(error=f'{type(error).__name__}: {error}'))
 
 
-def serve(port):
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+def serve(port, host='127.0.0.1', key=None):
+    """key: with remote access, what every request must carry (see Handler.allowed)."""
+    ACCESS['key'] = key
+    return ThreadingHTTPServer((host, port), Handler)

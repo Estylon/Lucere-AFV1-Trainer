@@ -11,6 +11,10 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   out where neither is installed (the path is written by hand); "Open folder" uses `xdg-open`. The window opens in
   Edge, Chrome or Chromium when one is installed; on a machine without a screen the program prints its address and
   how to reach it over SSH. Not yet run through a complete installation and a training on Linux.
+- **Remote access** for a cloud machine or another computer of yours: `bash start.sh --remote` (or `Start.bat
+  --remote`, or `LUCERE_REMOTE=1`) makes the program listen on every network address and prints an address with a
+  random key (`/?key=...`). Only requests that carry the key are let in; the first page stores it in a cookie and
+  takes it out of the address. Without `--remote` nothing changes: only the program's own computer gets in.
 - **Pause and free VRAM / Reload and continue**: a running training can give the graphics memory back and wait,
   then go on from the same step. The model, the LoRA and the optimizer's state move to main memory during the
   pause; if the card is still full at the reload, the training stays paused and says so. For both kinds of
@@ -44,6 +48,8 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
+- Reached through an address that is not its own computer's, the program still answers `forbidden`, and now says
+  why and how to get in (`--remote`). `http://[::1]:<port>` counts as its own computer.
 - The links inside a built model are made from the full path of the model folder (on Linux a relative path would
   have given links that point nowhere).
 - The page takes the names of the install and start files, and its example folder paths, from the system the
