@@ -32,6 +32,16 @@ AceSpecEncoder V2 by romananderson (romananderson/ACE-Music-V1-Flash-utils on
 Hugging Face), released under the Apache License, Version 2.0. It is not
 included.
 
+The captioner the program downloads on request (Windows) is the ACE-Step
+Captioner by the ACE-Step team, released under the MIT License, a fine-tune of
+Qwen2.5-Omni-7B by the Qwen team (Apache License, Version 2.0), in the GGUF
+conversion by Gabriel Arévalo (dernet/acestep-captioner-GGUF on Hugging Face,
+MIT License). It is run by llama.cpp, Copyright (c) 2023-2026 The ggml authors,
+MIT License, from the official release b10796, with an audio library built from
+it and the three patches of koda-dernet/acestep-captioner by Gabriel Arévalo
+(MIT License), published in this repository's releases. None of these is
+included.
+
 frontend/dist contains React, React DOM and Scheduler, Copyright (c) Meta
 Platforms, Inc. and affiliates, under the MIT License (see
 THIRD_PARTY_NOTICES.md).

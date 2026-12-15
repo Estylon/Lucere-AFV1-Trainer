@@ -16,7 +16,7 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 
 - Windows 10/11, 64-bit, or 64-bit Linux (x86-64) with the NVIDIA driver installed (`nvidia-smi` must work) and `curl`
 - An NVIDIA graphics card. Developed and tested on Windows 11 with an RTX 4090 (24 GB) only; with less memory you train on shorter songs (the program suggests the limit)
-- About 12 GB of free disk space for the installation, plus about 4 GB for each final model you build (about 6 GB for one built from a DiT LoRA)
+- About 12 GB of free disk space for the installation, plus about 4 GB for each final model you build (about 6 GB for one built from a DiT LoRA). On Windows, 7.5 GB more for the captioner, which is optional
 - The **ACE Music V1 Flash** model folder (holding `lm`, `dit`, `decoder`). The program does not download it: you point to it
 
 ## How to use it
@@ -27,8 +27,8 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 
    Nothing else on the computer is changed. To uninstall, delete the folder.
 2. Double-click **`Start.bat`** (on Linux: `bash start.sh`). The program window opens. Leave the black console window (on Linux, the terminal) open. If it gets closed during a training, start the program again: a training that is still running is found and shown.
-3. **Setup**: choose the Flash model folder. The program downloads by itself what is missing: the selected audio tokenizer (1.7 GB, or 285 MB for the newest; there are three to choose from, see below), then the audio encoder (169 MB), which is needed to train a LoRA on the DiT and by the third tokenizer. Select another tokenizer and that one is downloaded too. A box in Setup switches this off; every download also has its own button, which is what tries again after one that failed.
-4. **Songs**: choose the dataset folder. For each song decide whether it is trained on, kept for validation, or excluded.
+3. **Setup**: choose the Flash model folder. The program downloads by itself what is missing: the selected audio tokenizer (1.7 GB, or 285 MB for the newest; there are three to choose from, see below), then the audio encoder (169 MB), which is needed to train a LoRA on the DiT and by the third tokenizer. Select another tokenizer and that one is downloaded too. On Windows the captioner comes last (6.8 GB; it writes the captions of the songs that have none, see [Songs without a caption](#songs-without-a-caption-the-captioner-windows)). A box in Setup switches this off; every download also has its own button, which is what tries again after one that failed.
+4. **Songs**: choose the dataset folder. If some songs have no caption, on Windows one button has the captioner write them. For each song decide whether it is trained on, kept for validation, or excluded.
 5. **Training**: review the settings (the suggested ones are a good start) and start. While it trains, **Pause and free VRAM** takes the model out of the graphics memory so that you can use the card for something else, and **Reload and continue** takes the training up again from the same step (see below).
 6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
 
@@ -123,6 +123,17 @@ Artist - Song.lyrics.txt
 
 The length is read from the audio. A song with no caption in any of these files is reported and not used. A lyrics line longer than 200 characters is flagged: it usually means the line breaks were lost.
 
+### Songs without a caption: the captioner (Windows)
+
+On Windows the program can write the missing captions itself. In **Songs**, when some songs of the folder have no caption, a box says how many and offers **Write the missing captions**: a model listens to each of those songs and writes its caption in `Song.caption.txt`, next to the audio. A file that is already there is never replaced, and songs that already have a caption are not touched.
+
+- **What it is.** The ACE-Step Captioner, the model the ACE-Step team labelled the training songs of ACE-Step 1.5 with, in the GGUF conversion `dernet/acestep-captioner-GGUF`. It is run by llama.cpp `b10796` with an audio library built from that version and the three patches of [`koda-dernet/acestep-captioner`](https://github.com/koda-dernet/acestep-captioner). The patches' authors report that with llama.cpp's own library the model is given silence that is not in the song, and describes it.
+- **What is downloaded.** 6.8 GB into `vendor\captioner`, by itself after the audio encoder or with its button in Setup: the two model files from Hugging Face, llama.cpp's two official archives for Windows with CUDA, and the audio library from [this repository's releases](https://github.com/Estylon/Lucere-AFV1-Trainer/releases/tag/captioner-engine-b10796-1), where the patches and the build commands are too. Each file comes from a fixed address and is used only if its SHA-256 is the one written in `backend/paths.py`.
+- **What it writes.** English prose, about 80 to 120 words in our trial: genre, instruments, voice, how the song develops. The whole song is listened to (the first ten minutes of a longer one). Read the captions before you train: the model can be wrong, and the file can be corrected with any text editor. It does not write lyrics, BPM or key.
+- **What it costs.** On an RTX 4090 the model loads in about 5 seconds and a song of nearly 4 minutes takes about 2 seconds, with about 8 GB of graphics memory in use, freed when it has finished. On a card with less than 11 GB the program keeps part of the model in main memory, with the settings the conversion's authors measured (slower); we have not tried those. It cannot be used while a training is running.
+- **What we do not know.** Flash's page does not say what kind of captions it was trained with. Whether captions this long give a better LoRA than a short list of tags is something we have not measured.
+- **Linux.** Not available yet: the only build that has been tried is the Windows one.
+
 ## What training does, briefly
 
 1. Each song is converted into "music tokens" (25 per second), the same language Flash writes music in. The result is cached in `data\cache\tokens`, so this happens once per song and per tokenizer.
@@ -185,6 +196,7 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 - **The audio encoder is not the official one either.** A DiT LoRA learns from latents made by a community encoder, which are close to what Flash's own would give but not identical. Part of what such a LoRA learns may be the encoder's own colour.
 - **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**.
 - **One training at a time.**
+- **The captioner's captions are a draft.** They are written by a model from the audio alone, and nothing checks them: read them before training. Windows only.
 - **Deleting a built model.** Two of its three folders (`dit` and `decoder`, or `lm` and `decoder` for a DiT LoRA) are links to your original model. Use the **Delete** button in the Results screen, which removes the links first and never touches the original. If you delete by hand, do it from File Explorer; avoid command-line tools that follow links (such as `rm -rf` in Git Bash), which could delete the originals. On Linux the links are symbolic links, which `rm -r` removes without touching what they point to.
 - **Windows and Linux only.** There is no macOS version: the program needs an NVIDIA graphics card. Linux support is new (see the note at the top).
 
@@ -202,6 +214,7 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
   - *WannabeTokenizer V3* (`ManyOtherFunctions/Yue2-WannabeTokenizer`) states no licence on its page. It is built on YuE2, whose weights are released under **CC BY-NC 4.0**, so treat it as non-commercial. The small reading code it and Flash Audio Tokenizer v1 run on comes from this repository.
   - Whether these terms reach a LoRA trained on their tokens is not settled; if you plan commercial use, assume they might.
 - **The audio encoder.** *AceSpecEncoder V2* (`romananderson/ACE-Music-V1-Flash-utils` on Hugging Face) is not included; it is downloaded from Hugging Face at a pinned revision, by itself or when you press its button, and is released by its author under the Apache License 2.0.
+- **The captioner** (Windows). Nothing of it is included; it is downloaded by itself or when you press its button, from fixed addresses and checked against fixed SHA-256 values. The *ACE-Step Captioner* is released by the ACE-Step team under the MIT licence and is a fine-tune of Qwen2.5-Omni-7B by the Qwen team (Apache License 2.0); the GGUF conversion (`dernet/acestep-captioner-GGUF`) is MIT. *llama.cpp* (MIT, the ggml authors) comes from its own official release, whose archives also contain NVIDIA's CUDA runtime libraries, under NVIDIA's terms. The audio library is built by us from llama.cpp and the three MIT patches of `koda-dernet/acestep-captioner` (by Gabriel Arévalo), and published with both licences in this repository's releases.
 - **Your songs.** Train only on music you have the rights to use this way.
 
 ## Folder layout
@@ -211,7 +224,7 @@ Install.bat, Start.bat    setup and launch (Windows)
 install.sh, start.sh      setup and launch (Linux)
 backend\                  local server and training (Python)
 frontend\                 interface (React); the built version is in frontend\dist
-vendor\                   audio tokenizers and audio encoder (downloaded by the program)
+vendor\                   audio tokenizers, audio encoder and captioner (downloaded by the program)
 data\cache\tokens         tokens of the songs already converted
 data\cache\latents        latents of the songs already converted (DiT training only)
 data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, models\

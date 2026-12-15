@@ -62,5 +62,6 @@ echo "[4/4] Installing the libraries ..."
 .venv/bin/python -c "import torch;print('     PyTorch', torch.__version__, '- graphics card:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NOT FOUND')"
 echo
 echo " Setup complete. Start the program with:  bash start.sh"
-echo " The audio tokenizer - 1.7 GB - is downloaded from inside the program with one click."
+echo " At its first start the program downloads by itself what it still needs:"
+echo " the audio tokenizer and the audio encoder - about 1.9 GB."
 echo

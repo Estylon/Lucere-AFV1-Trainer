@@ -58,6 +58,19 @@ const BACKEND: [RegExp, string][] = [
   [/^Stopped early: no clear improvement on the held-out songs for ([\d.]+) epochs\. Best LoRA: (\S+) \(epoch ([\d.]+)\)$/, 'Fermato in anticipo: nessun miglioramento evidente sui brani mai studiati per $1 epoche. LoRA migliore: $2 (epoca $3)'],
   [/^Stopped early: no clear improvement on the held-out songs for ([\d.]+) epochs$/, 'Fermato in anticipo: nessun miglioramento evidente sui brani mai studiati per $1 epoche'],
   [/^Best LoRA: (\S+) \(epoch ([\d.]+)\)$/, 'LoRA migliore: $1 (epoca $2)'],
+  [/^A training is running: the captioner can be used when it has finished$/, "C'è un training in corso: il captioner si può usare quando è finito"],
+  [/^The captioner is still being downloaded: wait for it to finish$/, 'Il captioner è ancora in scaricamento: aspetta che finisca'],
+  [/^The captioner is available on Windows only$/, 'Il captioner è disponibile solo su Windows'],
+  [/^The captioner is not installed yet$/, 'Il captioner non è ancora installato'],
+  [/^The captioner is already writing captions$/, 'Il captioner sta già scrivendo le descrizioni'],
+  [/^No song without a caption in this folder$/, 'In questa cartella non ci sono canzoni senza descrizione'],
+  [/^Not enough free graphics memory for the captioner: ([\d.]+) GB are needed, ([\d.]+) GB are free\. Close the programs that are using the graphics card$/, 'Memoria della scheda video insufficiente per il captioner: servono $1 GB, ne sono liberi $2. Chiudi i programmi che stanno usando la scheda video'],
+  [/^The captioner is writing captions: wait for it to finish, or stop it$/, 'Il captioner sta scrivendo le descrizioni: aspetta che finisca, oppure fermalo'],
+  [/^The captioner could not start: see captioner\.log in the data folder$/, 'Il captioner non è partito: vedi captioner.log nella cartella data'],
+  [/^The captioner stopped while working: see captioner\.log in the data folder$/, 'Il captioner si è fermato durante il lavoro: vedi captioner.log nella cartella data'],
+  [/^The captioner did not finish loading in ten minutes$/, 'Il captioner non ha finito di caricarsi in dieci minuti'],
+  [/^(.+) is already there: left as it is$/, '$1 c\'è già: lasciato com\'è'],
+  [/^the model wrote nothing$/, 'il modello non ha scritto nulla'],
 ]
 
 export function tr(message: string): string {

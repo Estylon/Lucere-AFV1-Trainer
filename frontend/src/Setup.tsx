@@ -43,7 +43,7 @@ const ABOUT: Record<string, () => any> = {
 export default function Setup({ st, refresh, next, changed }: any) {
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
-  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder
+  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder, cap = st.captioner
   const chosen = tk.items.find((item: any) => item.id === tk.selected)
   const allReady = torch.cuda && tk.ready && m.usable
   const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }
@@ -78,7 +78,9 @@ export default function Setup({ st, refresh, next, changed }: any) {
           'Il tokenizer ufficiale di Flash non è stato pubblicato, quindi la comunità ne ha fatti tre che lo imitano. Seleziona quello da usare: i nuovi training usano quello, e con la casella qui sotto spuntata il programma lo scarica da solo. Gli altri hanno il loro pulsante.')}</p>
         <label className="inline soft"><input type="checkbox" checked={tk.auto !== false}
           onChange={e => act(() => post('/api/settings', { auto_download: e.target.checked }))} />
-          {t('Download by itself what is missing: the selected tokenizer, then the audio encoder', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio')}</label>
+          {cap?.available
+            ? t('Download by itself what is missing: the selected tokenizer, then the audio encoder, then the captioner', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio, poi il captioner')
+            : t('Download by itself what is missing: the selected tokenizer, then the audio encoder', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio')}</label>
         <div className="choices" role="radiogroup" aria-label={t('Audio tokenizer', 'Tokenizer audio')}>
           {tk.items.map((item: any) => {
             const on = item.id === tk.selected
@@ -133,6 +135,23 @@ export default function Setup({ st, refresh, next, changed }: any) {
         {m.usable && !m.dit_usable && <p className="warn-text">{t('The dit folder of your Flash model is not complete (weights.safetensors, config.json and the tokenizer folder are needed): a DiT LoRA cannot be trained with it.',
           'La cartella dit del tuo modello di Flash non è completa (servono weights.safetensors, config.json e la cartella tokenizer): con questa non si può allenare un LoRA del DiT.')}</p>}
       </section>
+
+      {cap && <section className="card">
+        <h2>{t('Optional', 'Facoltativo')} · {t('Captioner, to write the missing captions', 'Captioner, per scrivere le descrizioni mancanti')} {cap.available && <Status ok={cap.downloading ? 'busy' : cap.ready}>
+          {cap.downloading ? t('downloading', 'scaricamento') : cap.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status>}</h2>
+        <p>{t('A model that listens to a song and writes its caption. On the Songs page one button has it write a caption for every song that has none; a caption that is already there is never replaced. If all your songs have their caption you can skip it.',
+          'Un modello che ascolta una canzone e ne scrive la descrizione. Nella pagina Canzoni un pulsante gli fa scrivere la descrizione di ogni canzone che non ne ha; una descrizione che c\'è già non viene mai sostituita. Se tutte le tue canzoni hanno la descrizione puoi saltarlo.')}</p>
+        <p className="soft">{t('This is the ACE-Step Captioner, the model the ACE-Step team labelled its own training songs with (MIT licence), in the GGUF conversion by dernet. It runs on llama.cpp b10796 with an audio library we built from that version and the three patches of the koda-dernet/acestep-captioner project (MIT), published in this program\'s releases on GitHub: with llama.cpp\'s own library the model hears silence that is not in the song. Every file is used only if its SHA-256 is the expected one. On a card with 12 GB or more it takes about 8 GB of graphics memory while it writes, and frees it at the end; on a smaller card part of the model stays in main memory and it is slower (settings measured by the conversion\'s authors, not tried by us).',
+          'È l\'ACE-Step Captioner, il modello con cui il team di ACE-Step ha descritto le canzoni del proprio training (licenza MIT), nella conversione GGUF di dernet. Gira su llama.cpp b10796 con una libreria audio compilata da noi a partire da quella versione e dalle tre patch del progetto koda-dernet/acestep-captioner (MIT), pubblicata nei rilasci di questo programma su GitHub: con la libreria originale di llama.cpp il modello sente un silenzio che nella canzone non c\'è. Ogni file viene usato solo se il suo SHA-256 è quello atteso. Su una scheda da 12 GB o più occupa circa 8 GB di memoria video mentre scrive, e alla fine la libera; su una scheda più piccola parte del modello resta nella memoria principale ed è più lento (impostazioni misurate dagli autori della conversione, non provate da noi).')} <span className="repo">{cap.repo} · {cap.engine_repo}</span></p>
+        {!cap.available && <p className="warn-text">{t('Available on Windows only for now. On Linux the captions are written by hand or with another tool, in the files the Songs page describes.',
+          'Per ora disponibile solo su Windows. Su Linux le descrizioni si scrivono a mano o con un altro strumento, nei file descritti nella pagina Canzoni.')}</p>}
+        {cap.downloading && <>
+          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (cap.bytes || 0) / cap.total)}%` }} /></div>
+          <p className="soft">{num((cap.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(cap.total / 1e6)} MB</p>
+        </>}
+        {cap.available && !cap.ready && !cap.downloading && <button disabled={!!tk.busy} onClick={() => act(() => post('/api/captioner/download'))}>{t('Download', 'Scarica')} ({num(cap.total / 1e9, 1)} GB)</button>}
+        {cap.error && <pre className="log">{cap.error}</pre>}
+      </section>}
 
       <div className="actions">
         <button className="primary" disabled={!allReady} onClick={next}>{t('Next: choose the songs', 'Avanti: scegli le canzoni')}</button>

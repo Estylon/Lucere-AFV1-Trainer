@@ -5,6 +5,18 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **Captions for the songs that have none** (Windows): in Songs, a box counts the songs without a caption and one
+  button has the ACE-Step Captioner listen to each and write `Song.caption.txt` next to the audio. A file that is
+  already there is never replaced. The model (GGUF conversion `dernet/acestep-captioner-GGUF`, MIT) is run by
+  llama.cpp `b10796` with an audio library built from it and the three patches of `koda-dernet/acestep-captioner`,
+  published in this repository's releases (`captioner-engine-b10796-1`, with the patches and the build commands); the
+  server is started for the run, on `127.0.0.1` only, and stopped at the end, and on Windows it is tied to the
+  program so that it cannot be left running. Downloaded by itself after the audio encoder (6.8 GB), or with its
+  button in Setup; every file is checked against a SHA-256 written in `backend/paths.py`. Refused while a training
+  runs, and a training is refused while it writes. On an RTX 4090: about 5 seconds to load, about 2 seconds for a
+  song of nearly 4 minutes, about 8 GB of graphics memory. The settings for cards under 11 GB are the ones the
+  conversion's authors measured and were not tried here. `POST /api/captioner/download`, `/start` (`folder`),
+  `/stop`; `captioner` in `GET /api/state`. Not on Linux yet.
 - **Linux**: `install.sh` and `start.sh` do what `Install.bat` and `Start.bat` do. On Linux a training runs in a
   session of its own, so Ctrl+C in the terminal, or closing it, stops the program and not the training; a training
   left running is recognised by its start time, read from `/proc`. "Browse…" uses `zenity` or `kdialog` and is left

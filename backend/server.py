@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit, parse_qs, unquote
 
-from . import dataset, flash_dit, flash_lm, jobs, paths, system, tokens
+from . import captioner, dataset, flash_dit, flash_lm, jobs, paths, system, tokens
 
 # Remote access (start with --remote): the key every request must then carry. None = this machine only.
 ACCESS = dict(key=None)
@@ -31,7 +31,8 @@ def state():
                             suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb')),
                             # what the page needs to name the right files and to know which buttons can work here
                             platform=sys.platform, picker=system.can_pick(), opener=system.can_open()),
-                tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), model=model_state(),
+                tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), captioner=system.captioner_state(),
+                model=model_state(),
                 settings=paths.load_settings(), defaults=DEFAULTS, dit_defaults=DIT_DEFAULTS,
                 running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
 
@@ -45,10 +46,24 @@ def scan(folder):
         except OSError:
             song['tokens_ready'] = False
         song['lyrics_chars'] = len(song['lyrics'])
+        song['needs_caption'] = captioner.needs_caption(song)      # the captioner can write one for it
     return result
 
 
+def start_captions(body):
+    """Have the captioner write the missing captions of a folder. The graphics card is one: not during a training."""
+    if jobs.running():
+        raise ValueError('A training is running: the captioner can be used when it has finished')
+    if system.captioner_state()['downloading']:
+        raise ValueError('The captioner is still being downloaded: wait for it to finish')
+    gpu = system.gpu_now()
+    return captioner.start(str(body.get('folder') or ''), system.torch_info().get('vram_gb'),
+                           gpu['total_gb'] - gpu['used_gb'] if gpu else None)
+
+
 def start_training(body):
+    if captioner.busy():
+        raise ValueError('The captioner is writing captions: wait for it to finish, or stop it')
     model = model_state()
     if not model['usable']:
         raise ValueError('The Flash model folder is not valid')
@@ -219,6 +234,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/encoder/download':
                 system.download_encoder()
                 return self.reply(200, system.encoder_state())
+            if path == '/api/captioner/download':
+                system.download_captioner()
+                return self.reply(200, system.captioner_state())
+            if path == '/api/captioner/start':
+                return self.reply(200, dict(songs=start_captions(body)))
+            if path == '/api/captioner/stop':
+                captioner.stop()
+                return self.reply(200, dict(ok=True))
             if path == '/api/system/refresh':
                 return self.reply(200, system.torch_info(refresh=True))
             if path == '/api/train/start':

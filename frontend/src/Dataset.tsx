@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { post, duration, minutes, num, examplePath } from './api'
 import { t, tr } from './i18n'
 import { FolderField } from './Setup'
@@ -20,18 +20,18 @@ const EXAMPLE = `{
   "language": "en"
 }`
 
-export default function Dataset({ st, scan, setScan, roles, setRoles, form, updateForm, next }: any) {
+export default function Dataset({ st, scan, setScan, roles, setRoles, form, updateForm, next, refresh }: any) {
   const [folder, setFolder] = useState<string>(st.settings.dataset_dir || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
 
-  const read = async (dir: string) => {
+  const read = async (dir: string, keepRoles = false) => {
     if (!dir) return
     setBusy(true); setError('')
     try {
       const r = await post('/api/scan', { folder: dir })
-      setScan(r); setRoles({})
+      setScan(r); if (!keepRoles) setRoles({})
       post('/api/settings', { dataset_dir: dir }).catch(() => {})
     } catch (e: any) { setError(tr(e.message)); setScan(null) } finally { setBusy(false) }
   }
@@ -44,6 +44,22 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
   const setRole = (s: any, r: string) => setRoles({ ...roles, [s.path]: r })
   const limitSeconds = (form.max_tokens - 1200) / 25
   const long = train.filter(s => s.seconds > limitSeconds).length
+
+  // The captioner: it writes a caption for the songs that have none (Setup says what it is).
+  const cap = st.captioner, job = cap?.job || { state: 'idle' }
+  const mine = !!scan && job.folder === scan.folder             // its last run was on this folder
+  const writing = job.state === 'running'
+  const need = songs.filter(s => s.needs_caption)
+  const [asking, setAsking] = useState(false)
+  const before = useRef(job.state)
+  useEffect(() => {                                              // it has just finished: show the captions it wrote
+    if (before.current === 'running' && !writing && mine) read(scan.folder, true)
+    before.current = job.state
+  }, [job.state])
+  const captions = async (path: string) => {
+    setAsking(true); setError('')
+    try { await post(path, { folder: scan.folder }); await refresh?.() } catch (e: any) { setError(tr(e.message)) } finally { setAsking(false) }
+  }
 
   return (
     <>
@@ -70,6 +86,37 @@ export default function Dataset({ st, scan, setScan, roles, setRoles, form, upda
         </details>
         {scan?.unsupported?.length > 0 && <p className="warn-text">{t('Audio files in formats that are not read (convert them to mp3, wav or flac): ', 'File audio in formati non letti (convertili in mp3, wav o flac): ')}{scan.unsupported.join(', ')}</p>}
       </section>
+
+      {scan && cap && (need.length > 0 || (mine && job.state !== 'idle')) && <section className="card">
+        <h2>{t('Missing captions', 'Descrizioni mancanti')}</h2>
+        {writing && mine ? <>
+          <p>{job.loading ? t('Loading the captioner…', 'Carico il captioner…')
+            : t(`Listening to the songs: ${job.done} of ${job.total} done`, `Ascolto le canzoni: ${job.done} di ${job.total} fatte`)}{job.current && !job.loading ? ` · ${job.current}` : ''}</p>
+          <div className="bar"><i style={{ width: `${100 * job.done / Math.max(1, job.total)}%` }} /></div>
+          <div className="row"><button disabled={asking} onClick={() => captions('/api/captioner/stop')}>{t('Stop', 'Ferma')}</button></div>
+        </> : <>
+          {mine && job.state !== 'idle' && <>
+            <p>{t(`${job.written.length} captions written`, `${job.written.length} descrizioni scritte`)}{job.state === 'stopped' ? t(' (stopped before the end)', ' (fermato prima della fine)') : ''}.
+              {job.written.length > 0 && <> {t('Read them before you train, the model can be wrong: open a song in the table below. Each is in a file named like the song, ending in .caption.txt, that you can correct with any text editor.',
+                'Leggile prima di allenare, il modello può sbagliare: apri una canzone nella tabella qui sotto. Ognuna è in un file con il nome della canzone che finisce in .caption.txt, e puoi correggerlo con un qualsiasi editor di testo.')}</>}</p>
+            {job.error && <p className="bad-text">{tr(job.error)}</p>}
+            {job.failed.length > 0 && <ul className="problems">{job.failed.map((f: any) => <li key={f.name}>{f.name}: {tr(f.error)}</li>)}</ul>}
+          </>}
+          {need.length > 0 && <>
+            <p>{t(<><b>{need.length}</b> {need.length === 1 ? 'song has' : 'songs have'} no caption, so the model cannot learn from {need.length === 1 ? 'it' : 'them'}. The captioner can listen to {need.length === 1 ? 'it' : 'each'} and write one, in a file next to the audio (<code>Song.caption.txt</code>). No file that is already there is replaced.</>,
+              <><b>{need.length}</b> {need.length === 1 ? 'canzone non ha' : 'canzoni non hanno'} la descrizione, quindi il modello non può studiarl{need.length === 1 ? 'a' : 'e'}. Il captioner può ascoltarl{need.length === 1 ? 'a' : 'e'} e scrivere la descrizione{need.length === 1 ? '' : ' di ognuna'}, in un file accanto all'audio (<code>Song.caption.txt</code>). Nessun file che c'è già viene sostituito.</>)}</p>
+            {!cap.available ? <p className="soft">{t('The captioner is available on Windows only for now.', 'Per ora il captioner è disponibile solo su Windows.')}</p>
+              : cap.downloading ? <p className="soft">{t('The captioner is being downloaded: its progress is on the Setup page.', 'Il captioner è in scaricamento: l\'avanzamento è nella pagina Preparazione.')}</p>
+              : !cap.ready ? <p className="soft">{t('The captioner is not downloaded yet: it is the last box of the Setup page.', 'Il captioner non è ancora scaricato: è l\'ultimo riquadro della pagina Preparazione.')}</p>
+              : <div className="row">
+                <button className="primary" disabled={asking || writing || !!st.running} onClick={() => captions('/api/captioner/start')}>
+                  {need.length === 1 ? t('Write the missing caption', 'Scrivi la descrizione mancante') : t(`Write the ${need.length} missing captions`, `Scrivi le ${need.length} descrizioni mancanti`)}</button>
+                {st.running && <span className="soft">{t('A training is running: the captioner can be used when it has finished.', 'C\'è un training in corso: il captioner si può usare quando è finito.')}</span>}
+                {writing && !mine && <span className="soft">{t('The captioner is working on another folder.', 'Il captioner sta lavorando su un\'altra cartella.')}</span>}
+              </div>}
+          </>}
+        </>}
+      </section>}
 
       {scan && <section className="card">
         <h2>{t('What to do with each song', 'Cosa fare di ogni canzone')}</h2>

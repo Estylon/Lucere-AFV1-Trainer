@@ -57,7 +57,8 @@ if errorlevel 1 goto :failed
 
 ".venv\Scripts\python.exe" -c "import torch;print('     PyTorch', torch.__version__, '- graphics card:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NOT FOUND')"
 echo.
-echo  Setup complete. The audio tokenizer - 1.7 GB - is downloaded from inside the program with one click.
+echo  Setup complete. At its first start the program downloads by itself what it still needs:
+echo  the audio tokenizer, the audio encoder and the captioner - about 9 GB in all.
 echo.
 exit /b 0
 

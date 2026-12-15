@@ -2,7 +2,7 @@
 import json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import paths
+from . import captioner, paths
 
 _torch = None
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -61,7 +61,7 @@ def tokenizer_state():
     """Every tokenizer the program knows, which one new trainings use, and the download in progress if any."""
     busy = _download[1] if _download is not None and _download[0].poll() is None else None
     failed = _download[1] if _download is not None and _download[0].poll() not in (None, 0) else None
-    busy, failed = (None if kind == 'encoder' else kind for kind in (busy, failed))
+    busy, failed = (None if kind in ('encoder', 'captioner') else kind for kind in (busy, failed))
     chosen = paths.selected_tokenizer()
     items = []
     for kind, spec in paths.TOKENIZERS.items():
@@ -142,6 +142,31 @@ def download_encoder():
             _start_download('encoder', 'from huggingface_hub import snapshot_download;' + _encoder_fetch())
 
 
+def captioner_state():
+    """The captioner (the model that writes the missing captions): there or not, its download, and what it is doing."""
+    spec = paths.CAPTIONER
+    busy = _download is not None and _download[1] == 'captioner' and _download[0].poll() is None
+    failed = _download is not None and _download[1] == 'captioner' and _download[0].poll() not in (None, 0)
+    log = _download_log('captioner')
+    return dict(label=spec['label'], repo=spec['repo'], engine_repo=spec['engine_repo'], folder=str(spec['folder']),
+                available=captioner.available(), total=captioner.total_bytes(),
+                ready=captioner.installed() and not busy, downloading=busy,
+                bytes=captioner.fetched_bytes() if busy else None,
+                error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None,
+                job=captioner.job())
+
+
+def download_captioner():
+    """Fetch the captioner in a helper process: two model files, llama.cpp's two archives and the corrected audio
+    library, each checked against its SHA-256 (captioner.fetch)."""
+    if not captioner.available():
+        raise ValueError('The captioner is available on Windows only')
+    with _lock:
+        if not _busy():
+            _start_download('captioner', f'import sys; sys.path.insert(0, {str(paths.ROOT)!r}); '
+                                         'from backend import captioner; captioner.fetch()')
+
+
 # ---------------------------------------------------------------- downloads that start by themselves
 def auto_enabled():
     """On unless it was switched off in Setup."""
@@ -149,7 +174,8 @@ def auto_enabled():
 
 
 def auto_download():
-    """Start the next download that is missing: the selected tokenizer, then the audio encoder.
+    """Start the next download that is missing: the selected tokenizer, then the audio encoder, then the captioner
+    (where it can run).
 
     One at a time, and each thing only once by itself since the program started: after a failure (no network,
     a full disk) its button in Setup is what tries again. Returns what it started, if anything.
@@ -161,7 +187,8 @@ def auto_download():
             return None
         kind = paths.selected_tokenizer()
         for name, missing, start in ((kind, not paths.tokenizer_ready(kind), lambda: download_tokenizer(kind)),
-                                     ('encoder', not paths.encoder_ready(), download_encoder)):
+                                     ('encoder', not paths.encoder_ready(), download_encoder),
+                                     ('captioner', captioner.available() and not captioner.installed(), download_captioner)):
             if missing and name not in _auto_tried:
                 _auto_tried.add(name)
                 start()
