@@ -30,6 +30,8 @@ const BACKEND: [RegExp, string][] = [
   [/^Checkpoint not found$/, 'LoRA salvato non trovato'],
   [/^The Flash model folder is not valid$/, 'La cartella del modello di Flash non è valida'],
   [/^The audio tokenizer is not installed yet$/, 'Il tokenizer audio non è ancora installato'],
+  [/^The audio tokenizer is still being downloaded: wait for it to finish$/, 'Il tokenizer audio è ancora in scaricamento: aspetta che finisca'],
+  [/^The audio encoder is still being downloaded: wait for it to finish$/, "L'encoder audio è ancora in scaricamento: aspetta che finisca"],
   [/^PyTorch cannot see an NVIDIA graphics card$/, 'PyTorch non vede una scheda video NVIDIA'],
   [/^No usable song to train on$/, 'Nessuna canzone utilizzabile da studiare'],
   [/^Training not found$/, 'Training non trovato'],

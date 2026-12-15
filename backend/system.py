@@ -1,5 +1,5 @@
-"""What is installed, and the tokenizer download. Runs small helper processes so the server never imports torch."""
-import json, os, shutil, subprocess, sys, time
+"""What is installed, and the downloads. Runs small helper processes so the server never imports torch."""
+import json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 from . import paths
@@ -43,8 +43,10 @@ def suggested_max_tokens(vram_gb):
     return 2000
 
 
-# ---------------------------------------------------------------- tokenizer download
-_download = None        # (helper process, tokenizer id): one download at a time
+# ---------------------------------------------------------------- downloads
+_download = None        # (helper process, tokenizer id, whether the audio encoder comes with it): one download at a time
+_lock = threading.RLock()
+_auto_tried = set()     # what was fetched without being asked since the program started: never twice by itself
 
 
 def _folder_bytes(folder):
@@ -64,38 +66,54 @@ def tokenizer_state():
     items = []
     for kind, spec in paths.TOKENIZERS.items():
         log = _download_log(kind)
+        # the 'lm' tokenizer reads the audio encoder's latent: where the encoder is missing it is fetched with it
+        encoder = spec.get('engine') == 'lm' and (_download[2] if busy == kind else not paths.encoder_ready())
+        counted = [(spec['folder'], p) for p in (spec['weights'], spec.get('projector'), '.cache/huggingface/download/*.incomplete') if p]
+        if encoder:
+            counted += [(paths.ENCODER['folder'], p) for p in (paths.ENCODER['weights'], '.cache/huggingface/download/*.incomplete')]
         items.append(dict(
-            id=kind, label=spec['label'], repo=spec['repo'], folder=str(spec['folder']), total=spec['bytes'],
+            id=kind, label=spec['label'], repo=spec['repo'], folder=str(spec['folder']),
+            total=spec['bytes'] + (paths.ENCODER['bytes'] if encoder else 0),
             ready=paths.tokenizer_ready(kind) and busy != kind, downloading=busy == kind,
-            # only the big file is counted, so the bar does not start half full when the code is already there
-            bytes=sum(f.stat().st_size for pattern in (spec['weights'], '.cache/huggingface/download/*.incomplete')
-                      for f in spec['folder'].glob(pattern)) if busy == kind else None,
+            # only the big files are counted, so the bar does not start half full when the code is already there
+            bytes=sum(f.stat().st_size for folder, pattern in counted for f in folder.glob(pattern)) if busy == kind else None,
             error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed == kind and log.is_file() else None))
-    return dict(selected=chosen, ready=next(i['ready'] for i in items if i['id'] == chosen),
+    return dict(selected=chosen, ready=next(i['ready'] for i in items if i['id'] == chosen), auto=auto_enabled(),
                 busy=busy or (_download[1] if _download is not None and _download[0].poll() is None else None), items=items)
 
 
-def _start_download(kind, code):
+def _busy():
+    return _download is not None and _download[0].poll() is None
+
+
+def _start_download(kind, code, with_encoder=False):
     global _download
     paths.DATA.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen([sys.executable, '-c', code], stdout=open(_download_log(kind), 'w', encoding='utf-8'),
                             stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=dict(os.environ, HF_HUB_DISABLE_TELEMETRY='1'),
                             **DETACHED)
-    _download = (proc, kind)
+    _download = (proc, kind, with_encoder)
 
 
 def download_tokenizer(kind):
     """Fetch one tokenizer in a helper process: the shared inference code first, then its weights."""
     if kind not in paths.TOKENIZERS:
         raise ValueError('Unknown tokenizer')
-    if _download is not None and _download[0].poll() is None:
-        return
-    spec = paths.TOKENIZERS[kind]
-    _start_download(kind, 'from huggingface_hub import snapshot_download;'
-                    f'snapshot_download({paths.CODE_REPO!r}, revision={paths.CODE_REVISION!r}, local_dir={str(paths.CODE_DIR)!r},'
-                    "allow_patterns=['wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md']);"
-                    f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
-                    f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
+    with _lock:
+        if _busy():
+            return
+        spec = paths.TOKENIZERS[kind]
+        if spec.get('engine') == 'lm':      # two model files, no code; and the audio encoder, if it is not there yet
+            encoder = not paths.encoder_ready()
+            return _start_download(kind, 'from huggingface_hub import snapshot_download;'
+                                   f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+                                   f'allow_patterns={[spec["weights"], spec["projector"]] + spec["extra"]!r})'
+                                   + (';' + _encoder_fetch() if encoder else ''), encoder)
+        _start_download(kind, 'from huggingface_hub import snapshot_download;'
+                        f'snapshot_download({paths.CODE_REPO!r}, revision={paths.CODE_REVISION!r}, local_dir={str(paths.CODE_DIR)!r},'
+                        "allow_patterns=['wannabe_tokenizer/*','wannabe_tokenizer/**/*','README.md']);"
+                        f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+                        f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
 
 
 def encoder_state():
@@ -111,14 +129,57 @@ def encoder_state():
                 error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None)
 
 
+def _encoder_fetch():
+    spec = paths.ENCODER
+    return (f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
+            f'allow_patterns={[spec["code"], spec["weights"]] + spec["extra"]!r})')
+
+
 def download_encoder():
     """Fetch the audio encoder (one model file and its Python file) in a helper process, at the reviewed revision."""
-    if _download is not None and _download[0].poll() is None:
-        return
-    spec = paths.ENCODER
-    _start_download('encoder', 'from huggingface_hub import snapshot_download;'
-                    f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
-                    f'allow_patterns={[spec["code"], spec["weights"]] + spec["extra"]!r})')
+    with _lock:
+        if not _busy():
+            _start_download('encoder', 'from huggingface_hub import snapshot_download;' + _encoder_fetch())
+
+
+# ---------------------------------------------------------------- downloads that start by themselves
+def auto_enabled():
+    """On unless it was switched off in Setup."""
+    return paths.load_settings().get('auto_download') is not False
+
+
+def auto_download():
+    """Start the next download that is missing: the selected tokenizer, then the audio encoder.
+
+    One at a time, and each thing only once by itself since the program started: after a failure (no network,
+    a full disk) its button in Setup is what tries again. Returns what it started, if anything.
+    """
+    if not auto_enabled():
+        return None
+    with _lock:
+        if _busy():
+            return None
+        kind = paths.selected_tokenizer()
+        for name, missing, start in ((kind, not paths.tokenizer_ready(kind), lambda: download_tokenizer(kind)),
+                                     ('encoder', not paths.encoder_ready(), download_encoder)):
+            if missing and name not in _auto_tried:
+                _auto_tried.add(name)
+                start()
+                return name
+    return None
+
+
+def watch_downloads(every=3.0):
+    """Keep asking, in a background thread, whether something is missing: after one download ends the next begins,
+    and a tokenizer selected later is fetched too."""
+    def loop():
+        while True:
+            try:
+                auto_download()
+            except Exception:
+                pass            # a download that cannot start is shown by Setup, where its button is
+            time.sleep(every)
+    threading.Thread(target=loop, name='downloads', daemon=True).start()
 
 
 # ---------------------------------------------------------------- native dialogs

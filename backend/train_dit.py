@@ -56,7 +56,7 @@ def main(folder):
         run.emit('start', gpu=gpu.name, vram_gb=round(gpu.total_memory / 2**30, 1), songs=len(cfg['songs']))
 
         run.emit('stage', stage='tokens', message='Converting songs to tokens')
-        all_codes = prepare(run, cfg['songs'], kind)
+        all_codes = prepare(run, cfg['songs'], kind, Path(cfg['model_dir']) / 'lm')
         all_codes += [None] * (len(cfg['songs']) - len(all_codes))
         if run.stop_requested():
             run.emit('stopped', message='Stopped before training began'); return
@@ -72,7 +72,7 @@ def main(folder):
             z = next(ready)
             if z is None:
                 continue
-            _, head, _ = tokens.song_tokens(None, song['path'], kind)        # from the cache: where the song starts
+            _, head, _ = tokens.song_tokens(None, song['path'], kind, song)  # from the cache: where the song starts
             z = latents.aligned(z, codes, head)
             n = min(len(z), len(codes))
             if n < 250:

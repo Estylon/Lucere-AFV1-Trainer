@@ -20,10 +20,14 @@ ACE-Music-v1-Flash-LM-HoppouAI-LoRA release by HoppouAI.
 The audio tokenizers the program downloads on request are Flash Audio
 Tokenizer v1 by HoppouAI (HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer on
 Hugging Face) and WannabeTokenizer V3 by ManyOtherFunctions
-(ManyOtherFunctions/Yue2-WannabeTokenizer), whose reading code both run on.
-They are not included and are subject to their own terms.
+(ManyOtherFunctions/Yue2-WannabeTokenizer), whose reading code both run on,
+and Flash LM Audio Tokenizer by HoppouAI
+(HoppouAI/ACE-Music-v1-Flash-LM-Audio-Tokenizer), a LoRA and a projector for
+the language model of ACE Music v1 Flash; backend/lm_tokenizer.py follows its
+flash_tokenize.py. They are not included and are subject to their own terms.
 
-The audio encoder the program downloads on request to train the DiT is
+The audio encoder the program downloads on request, to train the DiT and for
+the last of those tokenizers, is
 AceSpecEncoder V2 by romananderson (romananderson/ACE-Music-V1-Flash-utils on
 Hugging Face), released under the Apache License, Version 2.0. It is not
 included.

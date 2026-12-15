@@ -26,7 +26,7 @@ Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive*
    - PyTorch con supporto alla scheda video (circa 3 GB) e le altre librerie
    Non modifica nient'altro sul computer. Per disinstallare basta cancellare la cartella.
 2. Doppio clic su **`Start.bat`** (su Linux: `bash start.sh`). Si apre la finestra del programma. La finestra nera (su Linux, il terminale) va lasciata aperta. Se viene chiusa durante un training, riavvia il programma: un training ancora in corso viene ritrovato e mostrato.
-3. **Preparazione**: scarica un tokenizer audio con il suo pulsante (1,7 GB; ce ne sono due tra cui scegliere, vedi sotto) e indica la cartella del modello Flash. L'encoder audio in fondo alla pagina (169 MB) è facoltativo: serve solo per allenare un LoRA sul DiT.
+3. **Preparazione**: indica la cartella del modello Flash. Il programma scarica da solo quello che manca: il tokenizer audio selezionato (1,7 GB, oppure 285 MB per il più recente; ce ne sono tre tra cui scegliere, vedi sotto), poi l'encoder audio (169 MB), che serve per allenare un LoRA sul DiT e al terzo tokenizer. Se selezioni un altro tokenizer, viene scaricato anche quello. Una casella in Preparazione spegne l'automatismo; ogni scaricamento ha comunque il suo pulsante, che è quello che riprova dopo un errore.
 4. **Canzoni**: scegli la cartella del dataset. Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia. Durante il training, **Pausa e libera VRAM** toglie il modello dalla memoria della scheda video così puoi usare la scheda per altro, e **Ricarica e riprendi** fa ripartire il training dallo stesso passo (vedi sotto).
 6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), oppure premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro.
@@ -131,9 +131,9 @@ Nel grafico, **Brani studiati** è l'errore sulle canzoni del training; **Brani 
 
 Il file del LoRA ha lo stesso formato di quello pubblicato da HoppouAI (chiavi `<strato>/<modulo>/A|B`, rank e alpha nei metadati).
 
-## I due tokenizer
+## I tokenizer
 
-Il tokenizer è ciò che trasforma le tue canzoni nei token che il modello studia. Quello ufficiale di Flash non è stato pubblicato, quindi la schermata Preparazione ne propone due fatti dalla comunità. Scaricane uno o entrambi e seleziona quello che i nuovi training devono usare; i token di ogni canzone sono conservati separatamente per ciascuno.
+Il tokenizer è ciò che trasforma le tue canzoni nei token che il modello studia. Quello ufficiale di Flash non è stato pubblicato, quindi la schermata Preparazione ne propone tre fatti dalla comunità. Seleziona quello che i nuovi training devono usare: se non c'è ancora viene scaricato da solo (gli altri si possono scaricare con il loro pulsante). I token di ogni canzone sono conservati separatamente per ciascuno.
 
 | | Flash Audio Tokenizer v1 | WannabeTokenizer V3 |
 |---|---|---|
@@ -143,7 +143,14 @@ Il tokenizer è ciò che trasforma le tue canzoni nei token che il modello studi
 | Sulle registrazioni reali | nessuna differenza misurata tra i due | |
 | Licenza | ACE Music v1 Flash Community License; solo ricerca, studio e progetti personali | non indicata; basato su YuE2 (CC BY-NC 4.0) |
 
-Le percentuali sono dell'autore (22,8% contro 16,0% su 20 canzoni) e nostre (22,0% contro 17,4% su 8 canzoni). Sulle registrazioni reali li abbiamo confrontati misurando quanto bene il motore di Flash ricostruisce l'audio dai token, su 13 brani: i due hanno dato lo stesso risultato. Non abbiamo ancora confrontato a orecchio due LoRA allenati sulle stesse canzoni con l'uno e con l'altro, quindi non sappiamo dirti quale dia il LoRA migliore: quello più recente è selezionato in partenza perché è più vicino a Flash sulle canzoni di Flash e ha una licenza dichiarata.
+Le percentuali sono dell'autore (22,8% contro 16,0% su 20 canzoni) e nostre (22,0% contro 17,4% su 8 canzoni). Sulle registrazioni reali li abbiamo confrontati misurando quanto bene il motore di Flash ricostruisce l'audio dai token, su 13 brani: i due hanno dato lo stesso risultato. Non abbiamo ancora confrontato a orecchio due LoRA allenati sulle stesse canzoni con l'uno e con l'altro, quindi non sappiamo dirti quale dia il LoRA migliore: il Flash Audio Tokenizer v1 è selezionato in partenza perché è più vicino a Flash sulle canzoni di Flash e ha una licenza dichiarata.
+
+Il **Flash LM Audio Tokenizer**, sempre di HoppouAI, è la terza scelta e funziona in un altro modo. Non è un modello a parte: è il modello linguistico di Flash stesso con un LoRA e un piccolo adattatore (285 MB), e non si basa su YuE2. L'encoder audio trasforma la canzone nel latente di Flash; al modello linguistico vengono mostrati la descrizione e il testo della canzone, poi la canzone intera, e lui scrive tutti i token in un solo passaggio. Per questo gli serve l'encoder audio (169 MB, scaricato insieme se manca), e mentre converte carica la parte `lm` del tuo modello di Flash, con il codice del programma: il motore ufficiale non serve.
+
+- Il suo autore riporta il 25,3% di token identici a quelli veri di Flash sulle sue 20 canzoni tenute da parte e il 28,8% su altre 50, contro il 22,8% e il 21,5% del Flash Audio Tokenizer v1. Tutte le canzoni da cui ha imparato sono fatte da Flash.
+- Non l'abbiamo misurato sulle registrazioni reali, né abbiamo confrontato a orecchio un LoRA allenato con questo: è lì perché tu lo possa provare, e non è quello selezionato in partenza.
+- Legge la descrizione (senza parola chiave) e il testo di ogni canzone: se li cambi, i token di quella canzone vengono ricalcolati.
+- Licenza: ACE Music v1 Flash Community License; solo ricerca, studio e progetti personali.
 
 Ogni LoRA salvato registra con quale tokenizer è stato allenato (`tokenizer` nei metadati del file).
 
@@ -170,7 +177,7 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
 
 ## Limiti da conoscere
 
-- **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa uno dei due tokenizer della comunità che lo imitano (vedi [I due tokenizer](#i-due-tokenizer)). I token che producono sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
+- **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa uno dei tre tokenizer della comunità che lo imitano (vedi [I tokenizer](#i-tokenizer)). I token che producono sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
 - **Canzoni lunghe.** Con 24 GB entrano circa 5 minuti di canzone; il resto del brano viene ignorato. Con meno memoria il limite scende.
 - **Nemmeno l'encoder audio è quello ufficiale.** Un LoRA del DiT impara da latenti fatti da un encoder della comunità, vicini a quelli che darebbe l'encoder di Flash ma non identici. Parte di ciò che un LoRA così impara può essere il colore dell'encoder stesso.
 - **Un LoRA del DiT viene sempre fuso prima dell'uso.** Il motore di Flash non sa caricarne uno mentre gira: Lucere Frequenza Studio lo fonde da solo in una copia della cartella `dit`, gli altri programmi hanno bisogno della cartella fatta con **Crea modello**.
@@ -186,11 +193,12 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
   - Se condividi un LoRA o un modello fuso, allega l'accordo, indica cosa hai modificato e dichiara che è basato su ACE Music v1 Flash con un link ad acemusic.ai. Ogni cartella creata dal programma contiene già l'accordo, un file `NOTICE` e un `README.md` che dice cosa è stato modificato.
   - Le regole d'uso vietano di imitare voce, nome o immagine di un cantante o artista reale e riconoscibile senza il suo consenso (per un artista scomparso, il consenso di chi ne detiene i diritti) e di violare i diritti altrui. Un LoRA allenato per suonare come un artista preciso richiede quel consenso.
   - L'uso commerciale è permesso entro certi limiti (una soglia di fatturato e una licenza separata per i servizi di generazione musicale). Leggi l'accordo nella cartella del modello: questo riassunto non è una consulenza legale.
-- **I tokenizer.** Nessuno dei due è incluso qui; ciascuno viene scaricato a una revisione fissa quando premi il suo pulsante. Entrambi sono per uso non commerciale:
+- **I tokenizer.** Nessuno è incluso qui; ciascuno viene scaricato da Hugging Face a una revisione fissa, da solo quando è quello selezionato oppure quando premi il suo pulsante. Sono tutti per uso non commerciale:
   - *Flash Audio Tokenizer v1* (`HoppouAI/ACE-Music-v1-Flash-Audio-Tokenizer` su Hugging Face) è pubblicato con la ACE Music v1 Flash Community License, e il suo autore lo condivide solo per ricerca, studio e progetti personali. È un riallenamento del WannabeTokenizer V3, quindi valgono anche le condizioni qui sotto.
-  - *WannabeTokenizer V3* (`ManyOtherFunctions/Yue2-WannabeTokenizer`) non indica una licenza nella sua pagina. Si basa su YuE2, i cui pesi hanno licenza **CC BY-NC 4.0**: consideralo non commerciale. Il piccolo codice di lettura usato da entrambi i tokenizer viene da questo repository.
+  - *Flash LM Audio Tokenizer* (`HoppouAI/ACE-Music-v1-Flash-LM-Audio-Tokenizer`) è un LoRA e un adattatore per il modello linguistico di Flash stesso: un modello derivato da ACE Music v1 Flash, pubblicato con la stessa Community License e condiviso dal suo autore solo per ricerca, studio e progetti personali. Non si basa su YuE2. Legge l'encoder audio qui sotto.
+  - *WannabeTokenizer V3* (`ManyOtherFunctions/Yue2-WannabeTokenizer`) non indica una licenza nella sua pagina. Si basa su YuE2, i cui pesi hanno licenza **CC BY-NC 4.0**: consideralo non commerciale. Il piccolo codice di lettura usato da questo e dal Flash Audio Tokenizer v1 viene da questo repository.
   - Se queste condizioni si estendano a un LoRA allenato sui loro token non è stabilito; per un uso commerciale, dai per scontato che possano.
-- **L'encoder audio.** *AceSpecEncoder V2* (`romananderson/ACE-Music-V1-Flash-utils` su Hugging Face) non è incluso; viene scaricato a una revisione fissa quando premi il suo pulsante, ed è pubblicato dal suo autore con licenza Apache 2.0.
+- **L'encoder audio.** *AceSpecEncoder V2* (`romananderson/ACE-Music-V1-Flash-utils` su Hugging Face) non è incluso; viene scaricato da Hugging Face a una revisione fissa, da solo oppure quando premi il suo pulsante, ed è pubblicato dal suo autore con licenza Apache 2.0.
 - **Le tue canzoni.** Allena solo su musica che hai il diritto di usare in questo modo.
 
 ## Struttura della cartella

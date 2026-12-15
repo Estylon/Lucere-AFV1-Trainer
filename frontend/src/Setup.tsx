@@ -35,6 +35,9 @@ const ABOUT: Record<string, () => any> = {
   'wannabe-v3': () => t(
     'The community tokenizer made for YuE2, the one the first LoRAs for Flash were trained with. Its page states no licence; it is built on YuE2, whose weights are non-commercial (CC BY-NC 4.0), so treat it as non-commercial.',
     'Il tokenizer della comunità nato per YuE2, quello con cui sono stati allenati i primi LoRA per Flash. La sua pagina non indica una licenza; si basa su YuE2, i cui pesi sono non commerciali (CC BY-NC 4.0): consideralo non commerciale.'),
+  'flash-audiotok-lm': () => t(
+    'Flash\'s own language model with a LoRA and a small projector by HoppouAI, not built on YuE2. It reads each song through the audio encoder (AceSpecEncoder V2, fetched with it when missing) together with its description and lyrics, and writes the tokens; while converting it loads the language part of your Flash model. Its author reports that on songs made by Flash its tokens match Flash\'s own more often than the first tokenizer\'s (25-29% identical, against 22%). Every song it learned from was made by Flash, and we have not measured it on real recordings yet. Released under the ACE Music v1 Flash Community License and shared by its author for research, learning and personal projects only.',
+    'Il modello linguistico di Flash stesso con un LoRA e un piccolo adattatore di HoppouAI, non basato su YuE2. Legge ogni canzone attraverso l\'encoder audio (AceSpecEncoder V2, scaricato insieme se manca) con la sua descrizione e il suo testo, e scrive i token; mentre converte carica la parte linguistica del tuo modello di Flash. Il suo autore riporta che sulle canzoni fatte da Flash i suoi token coincidono con quelli veri più spesso di quelli del primo tokenizer (25-29% identici, contro il 22%). Tutte le canzoni da cui ha imparato sono fatte da Flash, e sulle registrazioni reali non l\'abbiamo ancora misurato. Pubblicato con la ACE Music v1 Flash Community License e condiviso dal suo autore solo per ricerca, studio e progetti personali.'),
 }
 
 export default function Setup({ st, refresh, next, changed }: any) {
@@ -71,8 +74,11 @@ export default function Setup({ st, refresh, next, changed }: any) {
           {chosen.downloading ? t('downloading', 'scaricamento') : chosen.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
         <p>{t('Turns your songs into the "tokens" Flash\'s model writes when it composes. Without it the model cannot learn from real audio.',
           'Trasforma le tue canzoni nei "token" che il modello di Flash scrive quando compone. Senza, il modello non può studiare audio vero.')}</p>
-        <p className="soft">{t('Flash\'s own tokenizer has not been released, so the community made two that imitate it. Download one (or both) and select the one to use: new trainings use the selected one.',
-          'Il tokenizer ufficiale di Flash non è stato pubblicato, quindi la comunità ne ha fatti due che lo imitano. Scaricane uno (o entrambi) e seleziona quello da usare: i nuovi training usano quello selezionato.')}</p>
+        <p className="soft">{t('Flash\'s own tokenizer has not been released, so the community made three that imitate it. Select the one to use: new trainings use it, and with the box below ticked the program downloads it by itself. The others have their own button.',
+          'Il tokenizer ufficiale di Flash non è stato pubblicato, quindi la comunità ne ha fatti tre che lo imitano. Seleziona quello da usare: i nuovi training usano quello, e con la casella qui sotto spuntata il programma lo scarica da solo. Gli altri hanno il loro pulsante.')}</p>
+        <label className="inline soft"><input type="checkbox" checked={tk.auto !== false}
+          onChange={e => act(() => post('/api/settings', { auto_download: e.target.checked }))} />
+          {t('Download by itself what is missing: the selected tokenizer, then the audio encoder', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio')}</label>
         <div className="choices" role="radiogroup" aria-label={t('Audio tokenizer', 'Tokenizer audio')}>
           {tk.items.map((item: any) => {
             const on = item.id === tk.selected
@@ -82,7 +88,7 @@ export default function Setup({ st, refresh, next, changed }: any) {
                   <input type="radio" name="tokenizer" checked={on} disabled={!!st.running}
                     onChange={() => act(async () => { await post('/api/settings', { tokenizer: item.id }); changed?.() })} />
                   <b>{item.label}</b>
-                  {item.id === 'flash-audiotok-v1' && <span className="pill info">{t('newer', 'più recente')}</span>}
+                  {item.id === 'flash-audiotok-lm' && <span className="pill info">{t('new', 'nuovo')}</span>}
                   <Status ok={item.downloading ? 'busy' : item.ready}>{item.downloading ? t('downloading', 'scaricamento') : item.ready ? t('downloaded', 'scaricato') : t('not downloaded', 'da scaricare')}</Status>
                 </label>
                 <p className="soft">{ABOUT[item.id]?.()} <span className="repo">{item.repo}</span></p>
@@ -91,14 +97,14 @@ export default function Setup({ st, refresh, next, changed }: any) {
                   <p className="soft">{num((item.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(item.total / 1e6)} MB</p>
                 </>}
                 {!item.ready && !item.downloading && <button className={on ? 'primary' : ''} disabled={!!tk.busy}
-                  onClick={() => act(() => post('/api/tokenizer/download', { id: item.id }))}>{t('Download (1.7 GB)', 'Scarica (1,7 GB)')}</button>}
+                  onClick={() => act(() => post('/api/tokenizer/download', { id: item.id }))}>{t('Download', 'Scarica')} ({item.total >= 1e9 ? `${num(item.total / 1e9, 1)} GB` : `${num(item.total / 1e6)} MB`})</button>}
                 {item.error && <pre className="log">{item.error}</pre>}
               </div>
             )
           })}
         </div>
-        <p className="soft">{t('Both are unofficial and for non-commercial use. They share the same small reading code, fetched with whichever you download first. The tokens of each song are kept separately for each tokenizer, so you can switch back and forth.',
-          'Sono entrambi non ufficiali e per uso non commerciale. Usano lo stesso piccolo codice di lettura, scaricato insieme al primo che prendi. I token di ogni canzone sono conservati separatamente per ciascun tokenizer, quindi puoi passare dall\'uno all\'altro.')}</p>
+        <p className="soft">{t('All three are unofficial and for non-commercial use. The first two share the same small reading code, fetched with whichever you download first; the third reads the audio encoder instead (169 MB, the one a DiT LoRA needs), fetched with it when missing. The tokens of each song are kept separately for each tokenizer, so you can switch back and forth.',
+          'Sono tutti e tre non ufficiali e per uso non commerciale. I primi due usano lo stesso piccolo codice di lettura, scaricato insieme al primo che prendi; il terzo legge invece l\'encoder audio (169 MB, quello che serve per un LoRA del DiT), scaricato insieme se manca. I token di ogni canzone sono conservati separatamente per ciascun tokenizer, quindi puoi passare dall\'uno all\'altro.')}</p>
       </section>
 
       <section className="card">
@@ -116,8 +122,8 @@ export default function Setup({ st, refresh, next, changed }: any) {
           {enc.downloading ? t('downloading', 'scaricamento') : enc.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
         <p>{t('Needed only for the second kind of LoRA, the one on the DiT: the part of Flash that turns the written music into sound. It turns your songs into the "latents" the DiT paints. To train the usual LoRA (voice, melody, style) you can skip it.',
           'Serve solo per il secondo tipo di LoRA, quello sul DiT: la parte di Flash che trasforma la musica scritta in suono. Trasforma le tue canzoni nei "latenti" che il DiT dipinge. Per il LoRA di sempre (voce, melodia, stile) puoi saltarlo.')}</p>
-        <p className="soft">{t('Flash\'s own encoder has not been released: this is AceSpecEncoder V2, made by the community and released under the Apache-2.0 licence. The program fetches one model file and one small code file, at a fixed revision that was read before being adopted.',
-          'L\'encoder ufficiale di Flash non è stato pubblicato: questo è AceSpecEncoder V2, fatto dalla comunità e pubblicato con licenza Apache-2.0. Il programma scarica un file di modello e un piccolo file di codice, a una revisione fissa che è stata letta prima di adottarla.')} <span className="repo">{enc.repo}</span></p>
+        <p className="soft">{t('Flash\'s own encoder has not been released: this is AceSpecEncoder V2, made by the community and released under the Apache-2.0 licence. The program fetches one model file and one small code file, at a fixed revision that was read before being adopted. With the box above ticked it is downloaded by itself, after the tokenizer.',
+          'L\'encoder ufficiale di Flash non è stato pubblicato: questo è AceSpecEncoder V2, fatto dalla comunità e pubblicato con licenza Apache-2.0. Il programma scarica un file di modello e un piccolo file di codice, a una revisione fissa che è stata letta prima di adottarla. Con la casella qui sopra spuntata viene scaricato da solo, dopo il tokenizer.')} <span className="repo">{enc.repo}</span></p>
         {enc.downloading && <>
           <div className="bar"><i style={{ width: `${Math.min(100, 100 * (enc.bytes || 0) / enc.total)}%` }} /></div>
           <p className="soft">{num((enc.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(enc.total / 1e6)} MB</p>

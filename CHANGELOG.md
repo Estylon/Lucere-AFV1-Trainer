@@ -25,8 +25,23 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   about 7.5 GB of graphics memory, roughly 13 minutes for 15 songs on an RTX 4090). Keeping the best LoRA, the
   early stop, the chart and "Stop and save" work as for the language model. In our tests its effect on the sound
   was small; the README says what we measured and heard.
-- **Audio encoder**: an optional download in Setup (AceSpecEncoder V2 by romananderson, Apache-2.0, 169 MB, pinned
-  revision), needed only for DiT trainings. Latents are cached in `data/cache/latents`.
+- **A third audio tokenizer**: Flash LM Audio Tokenizer by HoppouAI, in Setup next to the other two (285 MB, pinned
+  revision). It is Flash's own language model with a LoRA and a small projector, not built on YuE2: the audio
+  encoder turns each song into Flash's latent and the model, shown the song's description and lyrics, writes the
+  tokens. Choosing it also fetches the audio encoder when missing; converting loads the `lm` part of the Flash
+  model with the trainer's own code (`backend/lm_tokenizer.py`), so the official engine is not needed. Not the
+  default. A complete training of the language model was run with it on a 24 GB card (16 songs); it has not been
+  compared with the other two on real recordings. In that run the longest songs took 12 to 60 seconds each to
+  convert instead of about 2, with more graphics memory reserved (32 GB) than the card has; the converter now
+  gives the unused memory back after every window. The effect of that change is not measured yet.
+- **Downloads start by themselves**: when the program starts, and when another tokenizer is selected, what is
+  missing is downloaded without pressing anything: the selected tokenizer, then the audio encoder, one at a
+  time, at the same pinned revisions as before. Each thing is tried once by itself; after a failure its button
+  in Setup tries again. A box in Setup switches this off (`auto_download` in `POST /api/settings`). The Flash
+  model itself is still not downloaded by the program: you point to its folder. The Training page says when
+  a download is still running instead of "not installed".
+- **Audio encoder**: a download in Setup (AceSpecEncoder V2 by romananderson, Apache-2.0, 169 MB, pinned
+  revision), needed for DiT trainings and by the third tokenizer. Latents are cached in `data/cache/latents`.
 - **Build model for a DiT LoRA**: a complete Flash folder with the LoRA merged into `dit/weights.safetensors`
   (about 6 GB; `lm` and `decoder` are links). DiT LoRA files are named `<training folder>_dit_lora-eNN.safetensors`
   and say `target: dit` in their metadata.

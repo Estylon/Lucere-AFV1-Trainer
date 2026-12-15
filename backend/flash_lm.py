@@ -142,16 +142,19 @@ class Boundary(nn.Module):
         return self.layer(loop.inject(state), *args, **kwargs)
 
 
-def visits(lm_dir):
-    """The physical layer behind each layer the model runs, in order (24 stored layers become 32 visits)."""
+def visits(lm_dir, depth=None):
+    """The physical layer behind each layer the model runs, in order (24 stored layers become 32 visits).
+
+    depth: how many times the middle layers run; left out, what the model folder says (2 in the release).
+    """
     path = Path(lm_dir) / 'loop/config.json'
     cfg = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-    a, b, c = cfg.get('layout', [8, 8, 8]); depth = int(cfg.get('depth', 2))
+    a, b, c = cfg.get('layout', [8, 8, 8]); depth = int(depth or cfg.get('depth', 2))
     prefix, core, suffix = range(0, a), range(a, a + b), range(a + b, a + b + c)
     return (*prefix, *(tuple(core) * depth), *suffix), core[0]
 
 
-def load_lm(lm_dir, device='cuda', dtype=torch.bfloat16):
+def load_lm(lm_dir, device='cuda', dtype=torch.bfloat16, depth=None):
     """(tokenizer, model, layout): the looped language model with frozen weights, ready for adapters."""
     from safetensors.torch import load_file
     from transformers import AutoTokenizer, Qwen3_5ForCausalLM, Qwen3_5TextConfig
@@ -159,7 +162,7 @@ def load_lm(lm_dir, device='cuda', dtype=torch.bfloat16):
     tokenizer = AutoTokenizer.from_pretrained(lm_dir, extra_special_tokens={})
     raw = json.loads((lm_dir / 'config.json').read_text(encoding='utf-8'))
     options = dict(raw.get('text_config') or raw)
-    layout, core_first = visits(lm_dir)
+    layout, core_first = visits(lm_dir, depth)
     types = options['layer_types']
     if len(types) != len(set(layout)):
         raise ValueError(f'The model has {len(types)} layers, the loop describes {len(set(layout))}')

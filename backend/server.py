@@ -41,7 +41,7 @@ def scan(folder):
     kind = paths.selected_tokenizer()
     for song in result['songs']:
         try:
-            song['tokens_ready'] = tokens.cached(song['path'], kind) is not None
+            song['tokens_ready'] = tokens.cached(song['path'], kind, song) is not None
         except OSError:
             song['tokens_ready'] = False
         song['lyrics_chars'] = len(song['lyrics'])
@@ -54,6 +54,8 @@ def start_training(body):
         raise ValueError('The Flash model folder is not valid')
     kind = paths.selected_tokenizer()
     if not paths.tokenizer_ready(kind):
+        if next(item for item in system.tokenizer_state()['items'] if item['id'] == kind)['downloading']:
+            raise ValueError('The audio tokenizer is still being downloaded: wait for it to finish')
         raise ValueError('The audio tokenizer is not installed yet')
     if not system.torch_info().get('cuda'):
         raise ValueError('PyTorch cannot see an NVIDIA graphics card')
@@ -71,6 +73,8 @@ def start_training(body):
         if not model['dit_usable']:
             raise ValueError('The dit folder of the Flash model is not complete')
         if not paths.encoder_ready():
+            if system.encoder_state()['downloading']:
+                raise ValueError('The audio encoder is still being downloaded: wait for it to finish')
             raise ValueError('The audio encoder is not installed yet')
         form = body.get('dit') or {}
         number = lambda key, kind, low, high: min(high, max(low, kind(DIT_DEFAULTS[key] if form.get(key) in (None, '') else form[key])))
@@ -193,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
             if path == '/api/settings':
                 allowed = {k: body[k] for k in ('model_dir', 'dataset_dir', 'trigger', 'form') if k in body}
+                if 'auto_download' in body:
+                    allowed['auto_download'] = bool(body['auto_download'])
                 if 'tokenizer' in body:
                     if body['tokenizer'] not in paths.TOKENIZERS:
                         raise ValueError('Unknown tokenizer')
@@ -200,6 +206,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('A training is already running')
                     allowed['tokenizer'] = body['tokenizer']
                 paths.save_settings(allowed)
+                if 'tokenizer' in allowed or allowed.get('auto_download'):
+                    system.auto_download()         # what was just chosen starts now, not at the watcher's next look
                 return self.reply(200, dict(settings=paths.load_settings(), model=model_state(), tokenizer=system.tokenizer_state()))
             if path == '/api/pick-folder':
                 return self.reply(200, dict(path=system.pick_folder(str(body.get('title') or 'Choose a folder'))))
@@ -246,4 +254,5 @@ class Handler(BaseHTTPRequestHandler):
 def serve(port, host='127.0.0.1', key=None):
     """key: with remote access, what every request must carry (see Handler.allowed)."""
     ACCESS['key'] = key
+    system.watch_downloads()
     return ThreadingHTTPServer((host, port), Handler)

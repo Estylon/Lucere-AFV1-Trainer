@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .paths import CODE_DIR, TOKEN_CACHE, TOKENIZERS, tokenizer_weights
+from .paths import CODE_DIR, ENCODER, TOKEN_CACHE, TOKENIZERS, tokenizer_weights
 
 FRAME = 1920      # samples per token at 48 kHz
 
@@ -21,35 +21,53 @@ def load_audio(path):
     return wave
 
 
-def load_tokenizer(kind, device='cuda'):
+def load_tokenizer(kind, device='cuda', lm_dir=None):
+    """lm_dir: the lm folder of the Flash model, read only by the tokenizer that is Flash's own language model."""
+    if TOKENIZERS[kind].get('engine') == 'lm':
+        from .lm_tokenizer import LMTokenizer
+        return LMTokenizer(lm_dir, TOKENIZERS[kind], device)
     if str(CODE_DIR) not in sys.path:
         sys.path.insert(0, str(CODE_DIR))
     from wannabe_tokenizer.quantizer import WannabeTokenizer
     return WannabeTokenizer(tokenizer_weights(kind), device=device)
 
 
-def _cache_file(path, kind):
-    """One cache entry per song and per tokenizer: the two write different tokens for the same audio."""
+def _cache_file(path, kind, song=None):
+    """One cache entry per song and per tokenizer: each writes different tokens for the same audio.
+
+    The 'lm' tokenizer also reads the song's description and lyrics, and the audio encoder's latent: its tokens
+    are those of that text and that encoder, so both are part of the key.
+    """
     p = Path(path); st = p.stat(); spec = TOKENIZERS[kind]
     key = f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}|{spec['revision']}|band|shift{spec['shift']}"
+    if spec.get('engine') == 'lm':
+        from .lm_tokenizer import texts
+        key += f"|lm|{ENCODER['revision']}|" + hashlib.sha1('\0'.join(texts(song)).encode('utf-8')).hexdigest()
     return TOKEN_CACHE / (hashlib.sha1(key.encode('utf-8')).hexdigest() + '.npz')
 
 
-def cached(path, kind):
-    f = _cache_file(path, kind)
+def cached(path, kind, song=None):
+    f = _cache_file(path, kind, song)
     return f if f.is_file() else None
 
 
-def song_tokens(tokenizer, path, kind):
-    """Tokens of one song on Flash's clock, with long silences at the ends removed. Cached per file."""
+def song_tokens(tokenizer, path, kind, song=None):
+    """Tokens of one song on Flash's clock, with long silences at the ends removed. Cached per file.
+
+    song: the song's entry (caption, lyrics), read only by the 'lm' tokenizer.
+    """
     import torch
-    f = _cache_file(path, kind)
+    f = _cache_file(path, kind, song)
     shift = TOKENIZERS[kind]['shift']
     if f.is_file():
         with np.load(f) as d:
             return d['codes'], int(d['head']), int(d['tail'])
     wave = load_audio(path)
-    raw = tokenizer.tokenize(wave, level='band')
+    if TOKENIZERS[kind].get('engine') == 'lm':
+        from .lm_tokenizer import texts
+        raw = tokenizer.tokenize(path, *texts(song))
+    else:
+        raw = tokenizer.tokenize(wave, level='band')
     codes = np.concatenate([raw[shift:], raw[-1:].repeat(shift)]) if shift else raw
     mono = wave.mean(0)
     n = min(len(mono) // FRAME, len(codes))

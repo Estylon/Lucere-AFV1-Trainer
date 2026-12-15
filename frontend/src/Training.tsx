@@ -28,9 +28,13 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const update = (patch: any) => (dit ? updateForm({ dit: { ...form.dit, ...patch } }) : updateForm(patch))
   const blockers = [
     !ready.system && [t('PyTorch cannot see the graphics card', 'PyTorch non vede la scheda video'), 'setup'],
-    !ready.tokenizer && [t('The audio tokenizer is not installed', 'Il tokenizer audio non è installato'), 'setup'],
+    !ready.tokenizer && [st.tokenizer.busy && st.tokenizer.busy !== 'encoder'
+      ? t('The audio tokenizer is still being downloaded', 'Il tokenizer audio è ancora in scaricamento')
+      : t('The audio tokenizer is not installed', 'Il tokenizer audio non è installato'), 'setup'],
     !ready.model && [t('The Flash model folder is missing', 'Manca la cartella del modello di Flash'), 'setup'],
-    dit && !ready.encoder && [t('The audio encoder is not installed', "L'encoder audio non è installato"), 'setup'],
+    dit && !ready.encoder && [st.encoder.downloading
+      ? t('The audio encoder is still being downloaded', "L'encoder audio è ancora in scaricamento")
+      : t('The audio encoder is not installed', "L'encoder audio non è installato"), 'setup'],
     dit && ready.model && !ready.dit && [t('The dit folder of the Flash model is not complete', 'La cartella dit del modello di Flash non è completa'), 'setup'],
     !train.length && [t('No song to train on', 'Nessuna canzone da studiare'), 'dataset'],
   ].filter(Boolean) as [string, string][]
@@ -148,7 +152,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
           {dit ? t(` · excerpts of ${num(excerpt, 1)} s`, ` · estratti di ${num(excerpt, 1)} s`)
             : form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
-          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{dit && <> · encoder <b>{st.encoder.label}</b></>}</p>
+          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{(dit || st.tokenizer.selected === 'flash-audiotok-lm') && <> · encoder <b>{st.encoder.label}</b></>}</p>
         {dit && <p className="soft">{t('The trigger word is not used here: the DiT reads the description the language model writes for itself, and that one never contains it.',
           'La parola chiave qui non si usa: il DiT legge la descrizione che il modello di linguaggio scrive per sé, e quella non la contiene mai.')}</p>}
         {train.length > 0 && !held.length && <p className="warn-text">{t('Without a validation song there is no way to tell whether the model learns the style or memorises the songs. You can set one in the Songs tab.',

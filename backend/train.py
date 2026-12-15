@@ -126,16 +126,41 @@ def loss_parts(model, ids, kinds, backward=False, chunk=1024):
     return {name: float(sums[i] / counts[i]) for i, name in enumerate(KINDS) if counts[i] > 0}
 
 
-def prepare(run, songs, kind):
-    """Tokens for every song; the tokenizer is loaded only if some song is not in the cache yet."""
+def prepare(run, songs, kind, lm_dir=None):
+    """Tokens for every song; the tokenizer is loaded only if some song is not in the cache yet.
+
+    lm_dir: the lm folder of the Flash model, for the tokenizer that is Flash's own language model. That one reads
+    the audio encoder's latent of each song, so the latents are made first and the encoder leaves the card.
+    """
     tokenizer = None
+    if paths.TOKENIZERS[kind].get('engine') == 'lm':
+        from . import latents
+        encoder = None
+        for song in songs:
+            try:
+                if tokens.cached(song['path'], kind, song) is None and latents.cached(song['path']) is None:
+                    if encoder is None:
+                        run.emit('stage', stage='encoder', message='Loading the audio encoder')
+                        encoder = latents.load_encoder('cuda')
+                    latents.song_latent(encoder, song['path'])
+            except Exception:
+                pass                    # reported below, where the song's tokens are asked for
+            if run.stop_requested():
+                break
+        loaded = encoder is not None
+        del encoder
+        gc.collect(); torch.cuda.empty_cache()
+        if run.stop_requested():
+            return []
+        if loaded:
+            run.emit('stage', stage='tokens', message='Converting songs to tokens')
     out = []
     for i, song in enumerate(songs, 1):
         try:
-            if tokens.cached(song['path'], kind) is None and tokenizer is None:
+            if tokens.cached(song['path'], kind, song) is None and tokenizer is None:
                 run.emit('stage', stage='tokenizer', message='Loading the audio tokenizer')
-                tokenizer = tokens.load_tokenizer(kind, 'cuda')
-            codes, head, tail = tokens.song_tokens(tokenizer, song['path'], kind)
+                tokenizer = tokens.load_tokenizer(kind, 'cuda', lm_dir)
+            codes, head, tail = tokens.song_tokens(tokenizer, song['path'], kind, song)
             out.append(codes)
             run.emit('tokenize', i=i, n=len(songs), name=song['name'], tokens=int(len(codes)), seconds=round(len(codes) / 25))
         except Exception as error:
@@ -144,7 +169,7 @@ def prepare(run, songs, kind):
         if run.stop_requested():
             break
     del tokenizer
-    torch.cuda.empty_cache()
+    gc.collect(); torch.cuda.empty_cache()    # the tokenizer may be a whole language model: it must be gone before the next loads
     return out
 
 
@@ -160,7 +185,9 @@ def main(folder):
         run.emit('start', gpu=gpu.name, vram_gb=round(gpu.total_memory / 2**30, 1), songs=len(cfg['songs']))
 
         run.emit('stage', stage='tokens', message='Converting songs to tokens')
-        all_codes = prepare(run, cfg['songs'], kind)
+        all_codes = prepare(run, cfg['songs'], kind, Path(cfg['model_dir']) / 'lm')
+        if run.stop_requested():
+            run.emit('stopped', message='Stopped before training began'); return
         for s, c in zip(cfg['songs'], all_codes):
             if c is not None and len(c) < 250:
                 run.emit('skip', name=s['name'], reason='under 10 seconds of sound once the silence is removed')
