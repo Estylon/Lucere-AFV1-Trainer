@@ -42,7 +42,8 @@ export default function RunView({ name, refresh, results, card }: { name: string
   const bestFile = bestVal && run.checkpoints.length > 1
     ? run.checkpoints.reduce((a: any, b: any) => (Math.abs(b.epoch - bestVal.epoch) < Math.abs(a.epoch - bestVal.epoch) ? b : a)).file : null
   const size = (mb: number) => (mb >= 1000 ? `${num(mb / 1000, 1)} GB` : `${num(mb)} MB`)
-  const loraMb = run.checkpoints.reduce((a: number, k: any) => a + (k.mb || 0), 0)
+  const loraMb = run.checkpoints.reduce((a: number, k: any) => a + (k.mb || 0) + (k.comfyui_mb || 0), 0)
+  const comfyCopies = run.checkpoints.some((k: any) => k.comfyui_mb != null)
   const modelsGb = run.merged.reduce((a: number, m: any) => a + (m.gb || 0), 0)
 
   return (
@@ -125,6 +126,12 @@ export default function RunView({ name, refresh, results, card }: { name: string
             <>Ogni riga è il LoRA a un certo punto del training: un file piccolo, ed è l'unica cosa da conservare. <a href="https://github.com/Estylon/Lucere-Frequenza-Studio" target="_blank" rel="noreferrer">Lucere Frequenza Studio</a> carica il file così com'è (Carica LoRA) e aggiunge da solo la sua parola chiave. Il motore ufficiale da solo non sa caricare un LoRA: per quello, "Crea modello" produce una cartella completa di Flash con quel LoRA fuso dentro. Richiede pochi secondi e circa 4 GB, e si può cancellare e ricreare quando vuoi.</>)}</p>
           <p className="soft">{t('Strength 1 is the LoRA as trained. Higher values push its effect, but they also make the model drop the lyrics: in our tests the words held up to about 1.2, from 1.5 the voice drifted into wordless singing, and near 3 songs failed to generate. Raise it in small steps and listen.',
             'L\'intensità 1 è il LoRA così com\'è. Valori più alti ne accentuano l\'effetto, ma fanno anche perdere il testo: nelle nostre prove le parole hanno retto fino a circa 1,2, da 1,5 la voce scivolava in vocalizzi senza parole e vicino a 3 le canzoni non venivano generate. Alzala a piccoli passi e ascolta.')}</p></>}
+          {comfyCopies && <p className="soft">{t(<>A copy of each LoRA for ComfyUI, with the same name, is in <code>{run.comfyui_folder}</code>: put it in ComfyUI's models/loras. {dit
+            ? <>Load it with "Load LoRA" on the model.</>
+            : <>Load it with "Load LoRA (Model and CLIP)": the language model is the CLIP side, so "strength_clip" is its strength, and the caption must start with the trigger word.</>} Deleting a LoRA here deletes its copy too.</>,
+            <>Una copia di ogni LoRA per ComfyUI, con lo stesso nome, è in <code>{run.comfyui_folder}</code>: mettila in models/loras di ComfyUI. {dit
+            ? <>Caricala con "Load LoRA" sul modello.</>
+            : <>Caricala con "Load LoRA (Model and CLIP)": il modello di linguaggio è la parte CLIP, quindi la sua intensità è "strength_clip", e la descrizione deve iniziare con la parola chiave.</>} Cancellando un LoRA qui si cancella anche la sua copia.</>)}</p>}
           <table className="plain checkpoints"><thead><tr><th>LoRA</th><th className="r">{t('Epoch', 'Epoca')}</th><th className="r">{t('Size', 'Peso')}</th><th>{t('Strength', 'Intensità')}</th><th></th></tr></thead>
             <tbody>{run.checkpoints.map((k: any) => <tr key={k.file}>
               <td><code>{k.file}</code>{k.file === bestFile && <> <span className="pill good" title={t('The save closest to the check where the held-out songs scored best', 'Il salvataggio più vicino alla verifica in cui i brani mai studiati sono andati meglio')}>{t('best check', 'verifica migliore')}</span></>}</td>

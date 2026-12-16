@@ -30,7 +30,7 @@ The LoRA acts on Flash's language model, the part that *writes* the song (melody
 3. **Setup**: choose the Flash model folder. The program downloads by itself what is missing: the selected audio tokenizer (1.7 GB, or 285 MB for the newest; there are three to choose from, see below), then the audio encoder (169 MB), which is needed to train a LoRA on the DiT and by the third tokenizer. Select another tokenizer and that one is downloaded too. On Windows the captioner comes next (6.8 GB; it writes the captions of the songs that have none, see [Songs without a caption](#songs-without-a-caption-the-captioner-windows)) and the transcriber last (6.2 GB; it writes the lyrics of the songs that have none, see [Songs without lyrics](#songs-without-lyrics-the-transcriber-windows)). A box in Setup switches this off; every download also has its own button, which is what tries again after one that failed.
 4. **Songs**: choose the dataset folder. If some songs have no caption, on Windows one button has the captioner write them; another has the transcriber write the missing lyrics. An optional third has the scores written (see [Songs with a score](#songs-with-a-score-optional)). For each song decide whether it is trained on, kept for validation, or excluded.
 5. **Training**: review the settings (the suggested ones are a good start) and start. While it trains, **Pause and free VRAM** takes the model out of the graphics memory so that you can use the card for something else, and **Reload and continue** takes the training up again from the same step (see below).
-6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), or press **Build model** to get a complete Flash folder with the LoRA merged in.
+6. **Results**: look at the chart and pick a saved LoRA. To generate with it, load the file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Load LoRA**), press **Build model** to get a complete Flash folder with the LoRA merged in, or use its ComfyUI copy (see [Using a LoRA in ComfyUI](#using-a-lora-in-comfyui)).
 
 ### On Linux
 
@@ -95,6 +95,15 @@ acemusic serve --models "<program folder>\data\runs\<name>\models\<lora>-x1"
 ```
 
 Inside, `lm` holds the model with the LoRA merged in; `dit` and `decoder` are links to the originals (they take no space). If you want a quantized version, quantize *after* merging.
+
+### Using a LoRA in ComfyUI
+
+ComfyUI (v0.49 and later) runs Flash from its own checkpoint, `ace_music_v1_flash_int8_convrot.safetensors`, and reads LoRAs only in its own layout. Turn on **Also save for ComfyUI** (Training, Advanced settings): every LoRA the training saves is then also written, under the same name, into `data\runs\<name>\comfyui\`. Copy it into ComfyUI's `models\loras` folder.
+
+- **A language-model LoRA** goes on the CLIP side: **Load LoRA (Model and CLIP)**, between the checkpoint and **ACE Music Flash Generate Music**; `strength_clip` is its strength. ComfyUI does not add the trigger word: start the caption with it.
+- **A DiT LoRA** goes on the MODEL side: **Load LoRA**, between the checkpoint and the sampler.
+
+The two can be chained. The copy holds the same matrices as the LoRA under ComfyUI's names (`backend\comfyui.py`); the file in the training's folder stays as it is, for Lucere Frequenza Studio and **Build model**, and deleting a LoRA in the Results screen deletes its copy too. Tried with ComfyUI v0.49.1: every matrix of both kinds is matched and applied, and songs render with the two loaded. That checkpoint's weights are 8-bit, so ComfyUI rounds them again after adding a LoRA: a small loss that the models built here do not have.
 
 ## Dataset format
 
@@ -232,7 +241,7 @@ What to expect, from our own tests (two datasets of 13 and 16 songs, one held-ou
 - Rendering the held-out song from its own tokens, the result came out measurably closer to the recording, but only slightly, and about half of that gain was a fixed change of tone and loudness (a little more treble, a little louder, a slightly narrower stereo image).
 - By ear, at strength 1 the sound stayed clean and the change was hard to notice; at 2 there were artifacts; at 3 it turned metallic. It did not bring the timbre of a voice by itself.
 
-How to use one: [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) takes the file in its **Load LoRA** window (list *LoRA for the DiT*): it builds a copy of the `dit` folder with the LoRA merged in (about 6 GB) and restarts its engine on it. For any other program, in the Results page, **Build model** makes a complete Flash folder with the LoRA merged into `dit\weights.safetensors` (about 6 GB; `lm` and `decoder` are links to the originals), to give as the models folder to the program you generate with. A folder holds one merged LoRA: to combine it with a language-model LoRA, load that one as a file in a program that reads the built folder as its model (Lucere Frequenza Studio takes another models folder with `--models "<built folder>"`; we have not tried the two together there yet).
+How to use one: [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) takes the file in its **Load LoRA** window (list *LoRA for the DiT*): it builds a copy of the `dit` folder with the LoRA merged in (about 6 GB) and restarts its engine on it. ComfyUI loads its copy as it is (see [Using a LoRA in ComfyUI](#using-a-lora-in-comfyui)). For any other program, in the Results page, **Build model** makes a complete Flash folder with the LoRA merged into `dit\weights.safetensors` (about 6 GB; `lm` and `decoder` are links to the originals), to give as the models folder to the program you generate with. A folder holds one merged LoRA: to combine it with a language-model LoRA, load that one as a file in a program that reads the built folder as its model (Lucere Frequenza Studio takes another models folder with `--models "<built folder>"`; we have not tried the two together there yet).
 
 The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at rank 16). Its keys are the names of the adapted tensors in `dit/weights.safetensors` followed by `.A` and `.B`; the metadata says `target: dit`, rank, alpha, and the tokenizer and encoder it was trained with. `backend/flash_dit.py` rebuilds the DiT with stock Transformers layers following the official runtime; on the same inputs its output matched the official engine's to within rounding.
 
@@ -241,7 +250,7 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 - **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses one of three community tokenizers that imitate it (see [The tokenizers](#the-tokenizers)). Their tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
 - **Long songs.** With 24 GB the suggested limit holds about 7 minutes of a song (5 with 16 GB, 3 with 12 GB); the rest of the track is ignored. The limits suggested for cards under 24 GB come from the memory measured on a 24 GB card, not from trials on those cards.
 - **The audio encoder is not the official one either.** A DiT LoRA learns from latents made by a community encoder, which are close to what Flash's own would give but not identical. Part of what such a LoRA learns may be the encoder's own colour.
-- **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**.
+- **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**, except ComfyUI, which loads the copy made with **Also save for ComfyUI**.
 - **One training at a time on each graphics card.**
 - **The captioner's captions are a draft.** They are written by a model from the audio alone, and nothing checks them: read them before training. Windows only.
 - **The transcriber's lyrics are a draft too.** It can mishear words and can write a language in Latin letters instead of its own script: read them before training. Windows only.
@@ -277,7 +286,7 @@ frontend\                 interface (React); the built version is in frontend\di
 vendor\                   audio tokenizers, audio encoder, captioner, transcriber and score writer (downloaded by the program)
 data\cache\tokens         tokens of the songs already converted
 data\cache\latents        latents of the songs already converted (DiT training only)
-data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, models\
+data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, comfyui\, models\
 ```
 
 The program listens on `127.0.0.1` only (it cannot be reached from other computers), unless it is started with `--remote` (see "On Linux"; `Start.bat --remote` does the same on Windows). To rebuild the interface after a change: `cd frontend`, then `npm install` and `npm run build`.

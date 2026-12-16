@@ -5,6 +5,15 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **Also save for ComfyUI** (advanced settings, off by default): every LoRA a training saves is also written, under
+  the same name, into the run's `comfyui/` folder, in the layout ComfyUI's LoRA loaders read (`backend/comfyui.py`):
+  a language-model LoRA as `text_encoders.lm.layers.*` (the CLIP side, `strength_clip`), a DiT LoRA as
+  `diffusion_model.layers.*` and `diffusion_model.flow_head` (the MODEL side), each matrix as `lora_down`, `lora_up`
+  and `alpha`. The same matrices, only renamed; the trainer's own file does not change, and keeping only the best
+  and **Delete** remove the copy with it. `comfyui` in `POST /api/train/start`; `comfyui_mb` for each checkpoint and
+  `comfyui_folder` in a run's summary. Tried with ComfyUI v0.49.1 and `ace_music_v1_flash_int8_convrot.safetensors`:
+  every matrix of both kinds matched (no "lora key not loaded"), each patched weight moved by B·A·alpha/rank, and
+  songs rendered with both loaded.
 - **More than one graphics card**: Training asks which card to use, and a training can run on each card at the same
   time, each with its own progress, pause and stop. The worker sees only its card (`CUDA_VISIBLE_DEVICES`, by the
   card's uuid). Captions, lyrics and scores go to the first free card. `gpu` (uuid) in `POST /api/train/start`; `name`

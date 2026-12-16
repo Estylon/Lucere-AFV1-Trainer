@@ -2,7 +2,7 @@
 import json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import paths
+from . import comfyui, paths
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # On Linux a worker gets a session of its own, so that Ctrl+C in the terminal, or closing it, does not end the
@@ -223,8 +223,9 @@ def summary(folder, detail=False, live=...):
                           score=sum(bool(s.get('score')) for s in cfg['songs'])),
                stage=stage, step=step, gpu=start_ev, pause=pause, pause_message=turn.get('message') if off else None, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
                minutes=(last('done') or {}).get('minutes'),
-               checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=round((folder / file).stat().st_size / 1e6))
+               checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=_mb(folder / file), comfyui_mb=_mb(comfyui.path(folder / file)))
                             for e in ev if e['t'] == 'saved' for file in [saved_file(folder, e['file'])] if file],
+               comfyui_folder=str(folder / comfyui.FOLDER),
                vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held', 'held_given_score', 'held_score') if k in e} for e in ev if e['t'] == 'val'],
                skipped=[dict(name=e['name'], reason=e['reason']) for e in ev if e['t'] == 'skip'],
                tokenized=[e for e in ev if e['t'] == 'tokenize'][-1:] or None,
@@ -235,6 +236,11 @@ def summary(folder, detail=False, live=...):
         text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
         out['log'] = '\n'.join(l for l in text.splitlines() if not l.startswith('{"t"'))[-4000:]
     return out
+
+
+def _mb(file):
+    """A file's size in MB, or None if it is not there (a LoRA without a ComfyUI copy)."""
+    return round(file.stat().st_size / 1e6) if file.is_file() else None
 
 
 def all_runs():
@@ -261,7 +267,7 @@ def merged(folder):
 
 
 def delete_checkpoint(run, file):
-    """Delete one saved LoRA of a run. Models already built from it keep working."""
+    """Delete one saved LoRA of a run, and its ComfyUI copy. Models already built from it keep working."""
     folder = paths.RUNS / safe_name(run)
     target = folder / Path(str(file)).name
     if not re.fullmatch(r'(?:[A-Za-z0-9_-]+_)?lora-[A-Za-z0-9]+\.safetensors', target.name) or not target.is_file():
@@ -269,6 +275,7 @@ def delete_checkpoint(run, file):
     if any(k[0] == folder.name and k[1] == target.name and v['state'] == 'running' for k, v in _merges.items()):
         raise ValueError('A model is being built from this LoRA: wait for it to finish')
     target.unlink()
+    comfyui.remove(target)
 
 
 def delete_model(run, name):
