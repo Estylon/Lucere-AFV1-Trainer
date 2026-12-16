@@ -1,4 +1,4 @@
-"""Runs: one folder per training under data/runs, a worker process for the one in progress, and merges."""
+"""Runs: one folder per training under data/runs, a worker process for each one in progress (one per graphics card), and merges."""
 import json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
@@ -8,7 +8,8 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # On Linux a worker gets a session of its own, so that Ctrl+C in the terminal, or closing it, does not end the
 # training: the same thing that having no console window does on Windows.
 DETACHED = {} if os.name == 'nt' else dict(start_new_session=True, stdin=subprocess.DEVNULL)
-_worker = None           # (Popen, run name)
+_workers = {}            # run name -> Popen, for the trainings this session started
+_starting = threading.Lock()
 _merges = {}             # (run, checkpoint, strength) -> dict(state, error, folder)
 
 
@@ -79,36 +80,54 @@ def process_start(pid):
 
 
 def _left_running():
-    """(process id, run name) of a worker started by an earlier session of the program and still at work.
+    """{run name: process id} of the workers started by an earlier session of the program and still at work.
 
     Closing the program's window does not end a training: the worker writes worker.json into its run folder
     (see train.py) so that the next session finds it instead of showing the run as interrupted.
     """
-    if not paths.RUNS.exists():
-        return None
+    found = {}
     for mark in paths.RUNS.glob('*/worker.json'):
         try:
             info = json.loads(mark.read_text(encoding='utf-8'))
             if process_start(info['pid']) == info['started']:
-                return int(info['pid']), mark.parent.name
+                found[mark.parent.name] = int(info['pid'])
         except Exception:
             pass
-    return None
+    return found
+
+
+def _alive():
+    """{run name: process id} of every training in progress, the ones started first coming first."""
+    for name in [n for n, proc in list(_workers.items()) if proc.poll() is not None]:
+        _workers.pop(name, None)
+    return {**_left_running(), **{name: proc.pid for name, proc in list(_workers.items())}}
 
 
 def running():
-    """Name of the run being trained now, or None."""
-    if _worker is not None and _worker[0].poll() is None:
-        return _worker[1]
-    left = _left_running()
-    return left[1] if left else None
+    """[dict(name, gpu)] of the trainings in progress. gpu: the uuid of the card each works on, None if its run does not say."""
+    out = []
+    for name in _alive():
+        try:
+            card = json.loads((paths.RUNS / name / 'config.json').read_text(encoding='utf-8')).get('gpu') or {}
+        except Exception:
+            card = {}
+        out.append(dict(name=name, gpu=card.get('uuid')))
+    return out
 
 
-def start(config):
-    """Create the run folder and start the worker. Returns the run's name."""
-    global _worker
-    if running():
-        raise ValueError('A training is already running')
+def start(config, env=None, free=lambda: True):
+    """Create the run folder and start the worker. Returns the run's name.
+
+    env: what to add to the worker's environment (the card it may see). free(): asked when no other start can come in
+    between, whether that card is still free.
+    """
+    with _starting:
+        if not free():
+            raise ValueError('This graphics card is already in use by a training')
+        return _start(config, env or {})
+
+
+def _start(config, extra):
     name = safe_name(config.get('name') or 'training')
     folder = paths.RUNS / name
     n = 2
@@ -118,21 +137,31 @@ def start(config):
     config = dict(config, name=folder.name)
     (folder / 'config.json').write_text(json.dumps(config, indent=1, ensure_ascii=False), encoding='utf-8')
     env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', PYTHONUTF8='1', PYTHONIOENCODING='utf-8',
-               HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false')
+               HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false', **extra)
     worker = 'backend.train_dit' if config.get('target') == 'dit' else 'backend.train'
     proc = subprocess.Popen([sys.executable, '-u', '-m', worker, str(folder)], cwd=str(paths.ROOT), env=env,
                             stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
                             **DETACHED)
-    _worker = (proc, folder.name)
+    _workers[folder.name] = proc
     return folder.name
 
 
-def stop(force=False):
-    """Ask the worker to save and stop; with force, end the process now."""
-    own = _worker is not None and _worker[0].poll() is None
-    pid, name = (_worker[0].pid, _worker[1]) if own else _left_running() or (None, None)
+def _pick(name, alive):
+    """The training a button is for. Without a name there must be only one."""
+    if name is None and len(alive) == 1:
+        return next(iter(alive))
+    if name is None and alive:
+        raise ValueError('Several trainings are running: say which one')
+    return name if name in alive else None
+
+
+def stop(name=None, force=False):
+    """Ask a training's worker to save and stop; with force, end the process now."""
+    alive = _alive()
+    name = _pick(name, alive)
     if not name:
         return
+    pid = alive[name]
     if not force:
         (paths.RUNS / name / 'stop').write_text('stop', encoding='utf-8')
     elif os.name == 'nt':
@@ -147,9 +176,9 @@ def stop(force=False):
                 pass                              # it ended in the meantime
 
 
-def pause(on=True):
-    """Ask the worker to give the graphics memory back and wait (on), or to load the model again and go on."""
-    name = running()
+def pause(name=None, on=True):
+    """Ask a training's worker to give the graphics memory back and wait (on), or to load the model again and go on."""
+    name = _pick(name, _alive())
     if not name:
         raise ValueError('No training is running')
     mark = paths.RUNS / name / 'pause'
@@ -172,7 +201,7 @@ def events(folder):
 
 
 def summary(folder, detail=False, live=...):
-    """What the interface shows for one run, rebuilt from its event log. live: the name running() gave, if already known."""
+    """What the interface shows for one run, rebuilt from its event log. live: the names of the trainings in progress, if already known."""
     folder = Path(folder)
     try:
         cfg = json.loads((folder / 'config.json').read_text(encoding='utf-8'))
@@ -180,7 +209,7 @@ def summary(folder, detail=False, live=...):
         return None
     ev = events(folder)
     last = lambda kind: next((e for e in reversed(ev) if e['t'] == kind), None)
-    active = (running() if live is ... else live) == folder.name
+    active = folder.name in (_alive() if live is ... else live)
     state = 'running' if active else 'done' if last('done') else 'stopped' if last('stopped') else 'error' if last('error') else 'interrupted'
     stage = last('stage'); step = last('step'); start_ev = last('start')
     # a pause: asked with the "pause" file, in effect once the worker says so, over when it says "resumed"
@@ -211,7 +240,7 @@ def summary(folder, detail=False, live=...):
 def all_runs():
     if not paths.RUNS.exists():
         return []
-    live = running()
+    live = _alive()
     runs = [summary(f, live=live) for f in paths.RUNS.iterdir() if f.is_dir()]
     return sorted([r for r in runs if r], key=lambda r: r['created'], reverse=True)
 

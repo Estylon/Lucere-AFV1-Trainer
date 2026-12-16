@@ -25,9 +25,36 @@ def model_state():
                 dit_usable=bool(folder) and not flash_dit.check_model_dir(folder))
 
 
+def cards():
+    """The graphics cards, each with what this program is doing on it: busy = None, 'training', 'captions', 'lyrics' or 'scores'."""
+    out = [dict(card, busy=None, run=None, suggested_max_tokens=system.suggested_max_tokens(card.get('vram_gb') or card['total_gb']))
+           for card in system.gpus()]
+    if not out:
+        return out
+    by_id = {card['uuid']: card for card in out}
+    for run in jobs.running():                          # a run from before the choice of the card is on the first one
+        by_id.get(run['gpu'], out[0]).update(busy='training', run=run['name'])
+    for helper, what in ((captioner, captioner.job().get('what')), (scores, 'scores')):
+        if helper.busy():
+            by_id.get(helper.job().get('gpu'), out[0]).update(busy=what)
+    return out
+
+
+def free_card():
+    """A card nothing of this program is using, or None. Where no card can be listed, one without a name is given."""
+    found = cards()
+    if not found:
+        return None if jobs.running() else dict(uuid=None, vram_gb=system.torch_info().get('vram_gb'), used_gb=None, total_gb=None)
+    return next((card for card in found if not card['busy']), None)
+
+
+def free_gb(card):
+    return None if card['used_gb'] is None or card['total_gb'] is None else card['total_gb'] - card['used_gb']
+
+
 def state():
-    torch = system.torch_info()
-    return dict(system=dict(python=sys.version.split()[0], torch=torch, gpu=system.gpu_now(),
+    torch, gpus, active = system.torch_info(), cards(), jobs.running()
+    return dict(system=dict(python=sys.version.split()[0], torch=torch, gpus=gpus,
                             suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb')),
                             # what the page needs to name the right files and to know which buttons can work here
                             platform=sys.platform, picker=system.can_pick(), opener=system.can_open()),
@@ -35,7 +62,7 @@ def state():
                 scorer=system.scorer_state(),
                 model=model_state(),
                 settings=paths.load_settings(), defaults=DEFAULTS, dit_defaults=DIT_DEFAULTS,
-                running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
+                running=active, runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
 
 
 def scan(folder):
@@ -55,9 +82,10 @@ def scan(folder):
 
 def start_captions(body):
     """Have the captioner write the missing captions of a folder, or (what='lyrics') the transcriber its missing
-    lyrics. The graphics card is one: not during a training."""
+    lyrics. On a card no training is using."""
     what = 'lyrics' if body.get('what') == 'lyrics' else 'captions'
-    if jobs.running():
+    card = free_card()
+    if not card and not scores.busy() and not captioner.busy():
         raise ValueError('A training is running: captions and lyrics can be written when it has finished')
     if scores.busy():
         raise ValueError('Scores are being written: wait for them to finish, or stop')
@@ -65,28 +93,53 @@ def start_captions(body):
         raise ValueError('The captioner is still being downloaded: wait for it to finish')
     if what == 'lyrics' and system.transcriber_state()['downloading']:
         raise ValueError('The transcriber is still being downloaded: wait for it to finish')
-    gpu = system.gpu_now()
-    return captioner.start(str(body.get('folder') or ''), what, system.torch_info().get('vram_gb'),
-                           gpu['total_gb'] - gpu['used_gb'] if gpu else None)
+    if captioner.busy():
+        raise ValueError('Captions or lyrics are already being written')
+    return captioner.start(str(body.get('folder') or ''), what, card['vram_gb'], free_gb(card), card['uuid'], system.on_card(card['uuid']))
 
 
 def start_scores(body):
-    """Have SheetSage2-Refined write the missing scores of a folder. Not while anything else uses the graphics card."""
-    if jobs.running():
+    """Have SheetSage2-Refined write the missing scores of a folder, on a card no training is using."""
+    card = free_card()
+    if not card and not scores.busy() and not captioner.busy():
         raise ValueError('A training is running: scores can be written when it has finished')
     if captioner.busy():
         raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
     if system.scorer_state()['downloading']:
         raise ValueError('SheetSage2-Refined is still being downloaded: wait for it to finish')
-    gpu = system.gpu_now()
-    return scores.start(str(body.get('folder') or ''), gpu['total_gb'] - gpu['used_gb'] if gpu else None)
+    if scores.busy():
+        raise ValueError('Scores are already being written')
+    return scores.start(str(body.get('folder') or ''), free_gb(card), card['uuid'], system.on_card(card['uuid']))
+
+
+def training_card(wanted):
+    """The card a new training goes on: the one asked for by its uuid, or the first free one."""
+    found = cards()
+    if not found:
+        if jobs.running():
+            raise ValueError('A training is already running')
+        return free_card()
+    card = next((c for c in found if c['uuid'] == wanted), None) if wanted else free_card() or found[0]
+    if not card:
+        raise ValueError('The chosen graphics card is not there any more: choose another')
+    if card['busy'] in ('captions', 'lyrics'):
+        raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
+    if card['busy'] == 'scores':
+        raise ValueError('Scores are being written: wait for them to finish, or stop')
+    if card['busy']:
+        raise ValueError('A training is already running' if len(found) == 1 else 'This graphics card is already in use by a training')
+    return card
 
 
 def start_training(body):
-    if captioner.busy():
-        raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
-    if scores.busy():
-        raise ValueError('Scores are being written: wait for them to finish, or stop')
+    card = training_card(body.get('gpu'))
+
+    def launch(config):
+        """Start it, unless the card was taken while the songs were being read."""
+        config.update(gpu=dict(uuid=card['uuid'], name=card.get('name')),
+                      checkpointing='full' if body.get('checkpointing') == 'full' else 'auto')
+        free = lambda: not next((c['busy'] for c in cards() if c['uuid'] == card['uuid']), None) if card['uuid'] else not jobs.running()
+        return jobs.start(config, system.on_card(card['uuid']), free)
     model = model_state()
     if not model['usable']:
         raise ValueError('The Flash model folder is not valid')
@@ -118,7 +171,7 @@ def start_training(body):
         form = body.get('dit') or {}
         number = lambda key, kind, low, high: min(high, max(low, kind(DIT_DEFAULTS[key] if form.get(key) in (None, '') else form[key])))
         rank = number('rank', int, 1, 128)
-        return jobs.start(dict(
+        return launch(dict(
             name=name, target='dit', model_dir=model['path'], dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind,
             rank=rank, alpha=number('alpha', float, 0.1, 512) if form.get('alpha_custom') and form.get('alpha') else float(rank),
             lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 0.25, 200), save_every=number('save_every', float, 0.25, 200),
@@ -137,12 +190,12 @@ def start_training(body):
                   rank=rank, alpha=number('alpha', float, 0.1, 512) if body.get('alpha') else float(rank),
                   dropout=number('dropout', float, 0.0, 0.5), lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 1, 500),
                   accum=number('accum', int, 1, 16), save_every=number('save_every', float, 1, 500), val_every=number('val_every', float, 1, 500),
-                  max_tokens=min(24000, max(1500, int(body.get('max_tokens') or system.suggested_max_tokens(system.torch_info().get('vram_gb'))))),
+                  max_tokens=min(24000, max(1500, int(body.get('max_tokens') or system.suggested_max_tokens(card['vram_gb'])))),
                   seed=number('seed', int, 0, 999999),
                   keep_best=bool(DEFAULTS['keep_best'] if body.get('keep_best') is None else body['keep_best']),
                   patience=0.0 if body.get('patience') == 0 else number('patience', float, 1, 500),
                   min_delta=number('min_delta', float, 0.0, 1.0), score_share=share)
-    return jobs.start(config)
+    return launch(config)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -286,10 +339,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/train/start':
                 return self.reply(200, dict(name=start_training(body)))
             if path == '/api/train/stop':
-                jobs.stop(force=bool(body.get('force')))
+                jobs.stop(body.get('name'), force=bool(body.get('force')))
                 return self.reply(200, dict(ok=True))
             if path == '/api/train/pause':
-                jobs.pause(bool(body.get('on', True)))
+                jobs.pause(body.get('name'), bool(body.get('on', True)))
                 return self.reply(200, dict(ok=True))
             if path == '/api/merge':
                 model = model_state()

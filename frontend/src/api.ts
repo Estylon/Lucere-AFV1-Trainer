@@ -27,6 +27,14 @@ export async function post(path: string, body: any = {}) {
   return j
 }
 
+// The graphics cards. With more than one, each has its number in front: two of the same model have the same name.
+export const cardName = (cards: any[], uuid?: string | null) => {
+  const i = cards.findIndex(c => c.uuid === uuid)
+  return i < 0 ? '' : cards.length > 1 ? `${i + 1} · ${cards[i].name}` : cards[i].name
+}
+// No card left for another job: a training is on each of them.
+export const cardsTaken = (st: any) => (st.system.gpus.length ? st.system.gpus.every((c: any) => c.busy === 'training') : st.running.length > 0)
+
 export const num = (v: number, digits = 0) => Number(v).toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
 // Trainings made before there was a choice have no tokenizer written in them: they used WannabeTokenizer V3.

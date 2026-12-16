@@ -159,6 +159,36 @@ def visits(lm_dir, depth=None):
     return (*prefix, *(tuple(core) * depth), *suffix), core[0]
 
 
+def use_light_attention(model):
+    """For training: attention whose memory grows with the song's length and not with its square.
+
+    Several queries share each key and value in this model. Where PyTorch has no flash attention (its Windows
+    builds), the only calculation it has for that layout writes down the whole length x length table, over 2 GB for a
+    layer at 8,500 tokens. With the shared keys and values repeated, its memory-efficient one can be used instead. It is
+    run in full precision, as the other does inside. Where flash attention exists nothing changes.
+    """
+    if torch.backends.cuda.is_flash_attention_available():
+        return
+    from transformers import AttentionInterface
+    from transformers.integrations.sdpa_attention import sdpa_attention_forward
+    from transformers.masking_utils import AttentionMaskInterface, sdpa_mask
+
+    def attention(module, query, key, value, attention_mask, dropout=0.0, scaling=None, is_causal=None, **kwargs):
+        if attention_mask is not None:
+            return sdpa_attention_forward(module, query, key, value, attention_mask, dropout=dropout, scaling=scaling,
+                                          is_causal=is_causal, **kwargs)
+        shared = query.shape[1] // key.shape[1]
+        with torch.autocast(query.device.type, enabled=False):
+            out = nn.functional.scaled_dot_product_attention(
+                query.float(), key.float().repeat_interleave(shared, dim=1), value.float().repeat_interleave(shared, dim=1),
+                dropout_p=dropout, scale=scaling, is_causal=query.shape[2] > 1 and (module.is_causal if is_causal is None else is_causal))
+        return out.to(value.dtype).transpose(1, 2).contiguous(), None
+
+    AttentionInterface.register('lucere_light', attention)
+    AttentionMaskInterface.register('lucere_light', sdpa_mask)
+    model.config._attn_implementation = 'lucere_light'
+
+
 def load_lm(lm_dir, device='cuda', dtype=torch.bfloat16, depth=None):
     """(tokenizer, model, layout): the looped language model with frozen weights, ready for adapters."""
     from safetensors.torch import load_file

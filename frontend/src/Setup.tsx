@@ -58,8 +58,12 @@ export default function Setup({ st, refresh, next, changed }: any) {
       <section className="card">
         <h2>1 · {t('Python and PyTorch', 'Python e PyTorch')} <Status ok={!!torch.cuda}>{torch.cuda ? t('ready', 'pronto') : t('needs fixing', 'da sistemare')}</Status></h2>
         {torch.cuda
-          ? <p>{t(<>PyTorch {torch.version} sees <b>{torch.gpu}</b> with {num(torch.vram_gb, 1)} GB of memory.</>,
-            <>PyTorch {torch.version} vede la scheda <b>{torch.gpu}</b> con {num(torch.vram_gb, 1)} GB di memoria.</>)}</p>
+          ? <>{torch.cards.length > 1
+            ? <><p>{t(`PyTorch ${torch.version} sees ${torch.cards.length} graphics cards. Each training runs on one of them, and one can run on each at the same time.`,
+              `PyTorch ${torch.version} vede ${torch.cards.length} schede video. Ogni training lavora su una sola scheda, e se ne può avviare uno per scheda nello stesso momento.`)}</p>
+              <ul>{torch.cards.map((c: any, i: number) => <li key={i}><b>{i + 1} · {c.name}</b>, {num(c.vram_gb, 1)} GB</li>)}</ul></>
+            : <p>{t(<>PyTorch {torch.version} sees <b>{torch.gpu}</b> with {num(torch.vram_gb, 1)} GB of memory.</>,
+              <>PyTorch {torch.version} vede la scheda <b>{torch.gpu}</b> con {num(torch.vram_gb, 1)} GB di memoria.</>)}</p>}</>
           : <p>{torch.version
             ? t(`PyTorch ${torch.version} is installed but cannot see an NVIDIA graphics card.`, `PyTorch ${torch.version} è installato ma non vede una scheda video NVIDIA.`)
             : t('PyTorch is not installed.', 'PyTorch non risulta installato.')} {t(<>Close the program, run <b>{installFile()}</b>, then open it again.</>, <>Chiudi il programma ed esegui <b>{installFile()}</b>, poi riapri.</>)}</p>}
@@ -87,7 +91,7 @@ export default function Setup({ st, refresh, next, changed }: any) {
             return (
               <div key={item.id} className={'choice' + (on ? ' on' : '')}>
                 <label className="pick">
-                  <input type="radio" name="tokenizer" checked={on} disabled={!!st.running}
+                  <input type="radio" name="tokenizer" checked={on} disabled={st.running.length > 0}
                     onChange={() => act(async () => { await post('/api/settings', { tokenizer: item.id }); changed?.() })} />
                   <b>{item.label}</b>
                   {item.id === 'flash-audiotok-lm' && <span className="pill info">{t('new', 'nuovo')}</span>}

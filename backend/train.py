@@ -15,7 +15,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_lm, jobs, lora, paths, score_text, tokens
+from . import flash_dit, flash_lm, jobs, lora, paths, score_text, tokens
+from .memory import Checkpointing
 
 KINDS = ('plan', 'score', 'music', 'end')
 
@@ -105,7 +106,7 @@ def encode(tok, first_code, song, codes, trigger, mode, rng, score=None):
     return ids, kinds + ['music'] * len(codes) + ['end']
 
 
-def loss_parts(model, ids, kinds, backward=False, chunk=1024):
+def loss_parts(model, ids, kinds, backward=False, chunk=256):
     """Cross entropy per kind of token. The 280,000-wide output layer runs in chunks on a detached hidden state,
     so its memory does not grow with the song's length."""
     x = torch.tensor([ids], device='cuda')
@@ -208,7 +209,9 @@ def main(folder):
         run.emit('stage', stage='model', message='Loading the Flash model')
         tok, model, layout = flash_lm.load_lm(Path(cfg['model_dir']) / 'lm', 'cuda', torch.bfloat16)
         first_code = flash_lm.music_token_range(tok)
-        params = lora.add_lora(model, layout, cfg['rank'], cfg['alpha'], cfg['dropout'])
+        flash_lm.use_light_attention(model); flash_dit.use_fast_delta_rule()
+        memory = Checkpointing(len(layout), cfg.get('checkpointing', 'auto'))
+        params = lora.add_lora(model, layout, cfg['rank'], cfg['alpha'], cfg['dropout'], memory)
         trigger = (cfg.get('trigger') or '').strip()
         trigger = trigger + ', ' if trigger else ''
         limit = int(cfg['max_tokens'])
@@ -302,7 +305,7 @@ def main(folder):
         base = verify(0, 0)
         if held:
             mark['loss'] = base['held']      # the untouched model is the bar the first improvements are measured against
-        step = seen = done_tokens = 0; t0 = time.time(); recent = []
+        step = seen = done_tokens = 0; t0 = time.time(); recent = []; kept = []
         next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
         stopped = early = False
         while step < total and not stopped and not early:
@@ -317,11 +320,28 @@ def main(folder):
                 r = rng.random(); mode = 'full' if r < 0.6 else 'short' if r < 0.85 else 'nocap'
                 sheet = sheets.get(song['path'])     # asked only of songs that have one: without scores nothing changes
                 ids, kinds = example(song, codes, mode, sheet if sheet and rng.random() < share else None)
-                torch.cuda.empty_cache()   # cached blocks of other sizes would push the next song into slow shared memory
-                try:
-                    res = loss_parts(model, ids, kinds, backward=True)
-                except torch.OutOfMemoryError:
-                    model.loop_injection.write = None; opt.zero_grad(set_to_none=True); torch.cuda.empty_cache()
+                res = None
+                # what the songs before this one left in the same step, to go back to if this one has to be tried again
+                before = [p.grad.clone() for p in params.values()] if memory.auto and seen % accum else None
+                for full in (False, True):      # out of memory with some layers not checkpointed: once more with all of them
+                    torch.cuda.empty_cache()   # cached blocks of other sizes would push the next song into slow shared memory
+                    layers_kept = memory.plan(len(ids), full)
+                    try:
+                        res = loss_parts(model, ids, kinds, backward=True)
+                    except torch.OutOfMemoryError:
+                        model.loop_injection.write = None
+                    if res is not None:
+                        memory.done(); kept.append(layers_kept)
+                        break
+                    if not layers_kept:
+                        break
+                    memory.failed()
+                    opt.zero_grad(set_to_none=True)
+                    for p, g in zip(params.values(), before or ()):
+                        p.grad = g
+                before = None
+                if res is None:
+                    opt.zero_grad(set_to_none=True); torch.cuda.empty_cache()
                     seen -= seen % accum
                     run.emit('skip', name=song['name'], reason=f'not enough graphics memory for {len(ids)} tokens: lower the maximum length')
                     continue
@@ -334,10 +354,10 @@ def main(folder):
                     opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
                     epoch = seen / len(train); el = time.time() - t0
                     run.emit('step', step=step, total=total, epoch=round(epoch, 2), loss=round(float(np.mean(recent)), 4),
-                             tok_s=round(done_tokens / el), peak_gb=round(torch.cuda.max_memory_allocated() / 2**30, 1),
-                             reserved_gb=round(torch.cuda.max_memory_reserved() / 2**30, 1), eta_min=round((total - step) * el / step / 60, 1),
+                             tok_s=round(done_tokens / el), peak_gb=round(memory.peak / 2**30, 1),
+                             reserved_gb=round(memory.reserved / 2**30, 1), kept=round(sum(kept) / len(kept)), layers=memory.layers, eta_min=round((total - step) * el / step / 60, 1),
                              lr=sched.get_last_lr()[0])
-                    recent = []
+                    recent = []; kept = []
                     if epoch >= next_val or step == total:
                         out = verify(step, epoch)
                         while next_val <= epoch:

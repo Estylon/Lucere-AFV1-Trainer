@@ -47,7 +47,31 @@ Il programma usa la scheda video solo mentre un training è in corso: senza trai
 - **Pausa e libera VRAM**: alla fine della canzone (o dell'estratto) su cui sta lavorando, il training sposta il modello, il LoRA e lo stato dell'ottimizzatore dalla memoria della scheda video alla memoria normale del computer e aspetta. La memoria della scheda è allora libera per gli altri programmi, tranne qualche centinaio di MB che il processo in pausa tiene. Prima che partano i passi di training (mentre converte le canzoni o carica il modello) la pausa viene annotata e scatta appena partono i passi; **Annulla la pausa** la ritira.
 - **Ricarica e riprendi**: il modello torna sulla scheda video e il training continua dallo stesso passo, con la stessa velocità di apprendimento e lo stesso grafico. Non si perde niente e non si ripete niente. Se la memoria della scheda è ancora occupata da un altro programma, il training resta in pausa e lo dice: chiudi quel programma e premi di nuovo il pulsante.
 
-Un training in pausa occupa invece memoria normale: più o meno quanta ne usava sulla scheda (circa 7,5 GB per un LoRA del DiT con le impostazioni proposte, di più per il modello di linguaggio). **Ferma e salva** e **Ferma subito** funzionano anche durante la pausa. Il tempo passato in pausa non entra nella velocità, nel tempo rimanente né nei minuti del training.
+Un training in pausa occupa invece memoria normale: più o meno quanta ne usava sulla scheda (per il modello di linguaggio, i 4 GB del modello e poco altro). **Ferma e salva** e **Ferma subito** funzionano anche durante la pausa. Il tempo passato in pausa non entra nella velocità, nel tempo rimanente né nei minuti del training.
+
+### Memoria della scheda video e velocità
+
+Per imparare da una canzone il programma ha bisogno due volte dei risultati intermedi di ogni strato del modello. Può tenerli, ed è veloce ma occupa molta memoria, oppure buttarli e ricalcolarli (*gradient checkpointing*). Con **Memoria e velocità** su **Automatico** (scheda Training, impostazioni avanzate) la scelta si ripete prima di ogni canzone, in base alla memoria della scheda libera in quel momento e alla lunghezza del brano: si tengono tutti gli strati che ci stanno, gli altri si calcolano due volte. Il risultato è lo stesso, cambiano solo tempo e memoria. **Meno memoria possibile** non ne tiene nessuno.
+
+Misure su una RTX 4090 con Windows 11, stesse canzoni e stesso seme:
+
+| | velocità | memoria della scheda |
+|---|---|---|
+| Modello di linguaggio, versione precedente | 677 token/s | 16,1 GB |
+| Modello di linguaggio, meno memoria | 904 token/s | 8,7 GB |
+| Modello di linguaggio, automatico | 939 token/s | 18,8 GB |
+| DiT, versione precedente (meno memoria) | 487 fotogrammi/s | 3,2 GB |
+| DiT, automatico | 727 fotogrammi/s | 6,0 GB |
+
+- **Per il DiT la differenza è grande, per il modello di linguaggio è piccola.** Lì quasi tutto il guadagno viene da due calcoli più leggeri, sempre attivi. Se usi la scheda per altro mentre alleni il modello di linguaggio, **Meno memoria possibile** costa circa il 4% della velocità e lascia liberi 10 GB in più.
+- **Automatico lascia liberi circa 2,5 GB** e ogni 10 secondi ricontrolla quanta memoria usano gli altri programmi. Se ne apri uno pesante a metà di una canzone, tutti e due possono rallentare molto finché quella canzone non è finita; poi per un po' il training usa meno memoria che può.
+- Su Linux la scelta si basa sui dati di PyTorch; lì non è stata provata.
+
+### Più di una scheda video
+
+Con più schede NVIDIA, la scheda Training chiede quale usare. Un training lavora su una sola scheda video; mentre va avanti puoi avviarne un altro su una scheda libera, con altre canzoni o altre impostazioni: apri l'altra cartella nella scheda Canzoni, poi torna a Training. Ogni training ha il suo avanzamento, la sua pausa e il suo arresto. Anche descrizioni, testi e spartiti si possono scrivere su una scheda libera, un lavoro alla volta. Due schede non rendono più veloce un singolo training, e la loro memoria non si somma.
+
+Questa parte è stata scritta e provata su un computer con **una** sola scheda, simulando la seconda. Se ne hai due e qualcosa non funziona, apri una segnalazione.
 
 ### Cosa conservare e cosa si può cancellare
 
@@ -128,7 +152,7 @@ Su Windows il programma può scrivere da solo le descrizioni che mancano. In **C
 - **Che cos'è.** L'ACE-Step Captioner, il modello con cui il team di ACE-Step ha descritto le canzoni del training di ACE-Step 1.5, nella conversione GGUF `dernet/acestep-captioner-GGUF`. Lo fa girare llama.cpp `b10796` con una libreria audio compilata a partire da quella versione e dalle tre patch di [`koda-dernet/acestep-captioner`](https://github.com/koda-dernet/acestep-captioner). Gli autori delle patch riportano che con la libreria originale di llama.cpp al modello arriva un silenzio che nella canzone non c'è, e lui lo descrive.
 - **Che cosa viene scaricato.** 6,8 GB in `vendor\captioner`, da solo dopo l'encoder audio oppure con il suo pulsante in Preparazione: i due file del modello da Hugging Face, i due archivi ufficiali di llama.cpp per Windows con CUDA, e la libreria audio dai [rilasci di questo repository](https://github.com/Estylon/Lucere-AFV1-Trainer/releases/tag/captioner-engine-b10796-1), dove ci sono anche le patch e i comandi di compilazione. Ogni file arriva da un indirizzo fisso e viene usato solo se il suo SHA-256 è quello scritto in `backend/paths.py`.
 - **Che cosa scrive.** Prosa in inglese, tra 80 e 120 parole circa nella nostra prova: genere, strumenti, voce, come si sviluppa il brano. Viene ascoltata la canzone intera (di una più lunga, i primi dieci minuti). Leggi le descrizioni prima di allenare: il modello può sbagliare, e il file si corregge con un qualsiasi editor di testo. Non scrive il testo (lo fa il transcriber, qui sotto), né BPM e tonalità.
-- **Quanto costa.** Su una RTX 4090 il modello si carica in circa 5 secondi e una canzone di quasi 4 minuti richiede circa 2 secondi, con circa 8 GB di memoria video occupati, liberati quando ha finito. Su una scheda con meno di 11 GB il programma tiene parte del modello nella memoria principale, con le impostazioni misurate dagli autori della conversione (più lento); quelle non le abbiamo provate. Non si può usare mentre un training è in corso.
+- **Quanto costa.** Su una RTX 4090 il modello si carica in circa 5 secondi e una canzone di quasi 4 minuti richiede circa 2 secondi, con circa 8 GB di memoria video occupati, liberati quando ha finito. Su una scheda con meno di 11 GB il programma tiene parte del modello nella memoria principale, con le impostazioni misurate dagli autori della conversione (più lento); quelle non le abbiamo provate. Serve una scheda video senza training in corso.
 - **Che cosa non sappiamo.** La pagina di Flash non dice con che tipo di descrizioni è stato allenato. Se descrizioni così lunghe diano un LoRA migliore di una breve lista di tag non l'abbiamo misurato.
 - **Linux.** Non ancora disponibile: l'unica versione provata è quella per Windows.
 
@@ -140,7 +164,7 @@ Una canzone senza testo viene studiata come strumentale, anche se è cantata. In
 - **Che cosa viene scaricato.** 6,2 GB in `vendor\captioner\models`, da solo dopo il captioner oppure con il suo pulsante in Preparazione: i due file di [`Esty/acestep-transcriber-GGUF`](https://huggingface.co/Esty/acestep-transcriber-GGUF) su Hugging Face, dove sono scritti anche il modo in cui sono stati fatti e quello che abbiamo misurato, con licenza e nota di attribuzione. Ogni file arriva da una revisione fissa e viene usato solo se il suo SHA-256 è quello scritto in `backend/paths.py`.
 - **Che cosa scrive.** Una riga `# Languages` con il codice della lingua, poi `# Lyrics` con le sezioni tra parentesi quadre (`[Verse 1]`, `[Chorus]`, `[Guitar Solo]`). Il trainer legge entrambe, quindi la canzone riceve anche la lingua. Dove non sente parole scrive `[Instrumental]`.
 - **Quando si incanta.** Ogni tanto questo modello ripete lo stesso passaggio finché non finisce lo spazio (l'abbiamo visto una volta su sei prove, con il modello non compresso). Il programma se ne accorge, lo richiede fino a tre volte con impostazioni più libere, e se si incanta ogni volta tiene la prima risposta tagliata dove comincia la ripetizione. Le canzoni a cui è successo vengono elencate alla fine: controlla quelle per prime.
-- **Quanto costa.** Su una RTX 4090 si carica in circa 7 secondi e una canzone tra due minuti e mezzo e quattro richiede da 4 a 6 secondi, con circa 8 GB di memoria video occupati, liberati alla fine. Non si può usare mentre un training è in corso, né mentre il captioner sta scrivendo.
+- **Quanto costa.** Su una RTX 4090 si carica in circa 7 secondi e una canzone tra due minuti e mezzo e quattro richiede da 4 a 6 secondi, con circa 8 GB di memoria video occupati, liberati alla fine. Serve una scheda video senza training in corso, e il captioner deve aver finito.
 - **Che cosa abbiamo visto, e che cosa non sappiamo.** Nella nostra prova su tre canzoni giapponesi ha riconosciuto la lingua di tutte e tre, ma ne ha scritte due in lettere latine e una in scrittura giapponese. Non avevamo i testi veri con cui confrontare, quindi quante parole azzecchi non è misurato: leggi i testi prima di allenare. Non scrive BPM né tonalità.
 
 ### Canzoni con lo spartito (facoltativo)
@@ -151,7 +175,7 @@ Flash sa lavorare in due modi: dalla descrizione e dal testo direttamente alla m
 - **Uso non commerciale.** I pesi del modello hanno licenza **CC BY-NC 4.0**. Per questo è l'unico scaricamento che non parte mai da solo: premi il suo pulsante solo se quelle condizioni ti vanno bene.
 - **Nel training.** Solo per il modello di linguaggio. Il campo **Esempi con lo spartito (%)**, 50 in un training nuovo, compare quando alcune delle canzoni da studiare hanno lo spartito: in quella parte dei loro esempi lo spartito sta fra il piano e la musica, esattamente dove lo mette Flash, e il modello impara a scriverlo e a seguirlo. Gli altri esempi restano come senza spartiti; 0 li spegne. Nella nostra prova uno spartito occupava da 1.300 a 3.200 token, il posto di 1-2 minuti di musica: in quegli esempi una canzone lunga perde più finale, e uno spartito che lascerebbe alla musica meno di due quinti della lunghezza non viene usato. I **Brani mai studiati** del grafico, e la scelta del LoRA migliore, si misurano senza spartiti, così i training con e senza si possono confrontare; quando una canzone di verifica ha lo spartito compaiono altri due numeri.
 - **Quanto sono buoni gli spartiti.** L'abbiamo provato su 8 canzoni fatte da Flash, di cui avevamo lo spartito vero: tonalità giusta in tutte e 8, tempo entro 2 BPM, 95% degli accordi uguali e, in 7 canzoni, almeno il 97% delle note cantate. Nell'ottava la voce è stata presa per uno strumento: quando una canzone ha il testo e non si trovano note cantate, lo spartito non viene scritto. Sulle registrazioni reali non c'è niente con cui confrontare, e accordi e tempo possono essere sbagliati (per esempio un tempo raddoppiato): le canzoni in cui il programma nota qualcosa di strano sono elencate alla fine.
-- **Quanto costa.** Da 5 a 10 secondi a canzone su una RTX 4090 e circa 5 GB di memoria video, liberata alla fine. Non si può usare mentre lavorano un training, il captioner o il transcriber. Non provato su Linux.
+- **Quanto costa.** Da 5 a 10 secondi a canzone su una RTX 4090 e circa 5 GB di memoria video, liberata alla fine. Serve una scheda video senza training in corso, e il captioner e il transcriber devono aver finito. Non provato su Linux.
 - **Quello che non sappiamo.** Se un LoRA allenato con gli spartiti sia migliore. Non ne abbiamo ancora confrontati due, con e senza, sulle stesse canzoni.
 
 ## Cosa fa il training, in breve
@@ -212,10 +236,10 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
 ## Limiti da conoscere
 
 - **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa uno dei tre tokenizer della comunità che lo imitano (vedi [I tokenizer](#i-tokenizer)). I token che producono sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
-- **Canzoni lunghe.** Con 24 GB entrano circa 5 minuti di canzone; il resto del brano viene ignorato. Con meno memoria il limite scende.
+- **Canzoni lunghe.** Con 24 GB il limite proposto contiene circa 7 minuti di canzone (5 con 16 GB, 3 con 12 GB); il resto del brano viene ignorato. I limiti per le schede sotto i 24 GB vengono dalla memoria misurata su una scheda da 24 GB, non da prove su quelle schede.
 - **Nemmeno l'encoder audio è quello ufficiale.** Un LoRA del DiT impara da latenti fatti da un encoder della comunità, vicini a quelli che darebbe l'encoder di Flash ma non identici. Parte di ciò che un LoRA così impara può essere il colore dell'encoder stesso.
 - **Un LoRA del DiT viene sempre fuso prima dell'uso.** Il motore di Flash non sa caricarne uno mentre gira: Lucere Frequenza Studio lo fonde da solo in una copia della cartella `dit`, gli altri programmi hanno bisogno della cartella fatta con **Crea modello**.
-- **Un training alla volta.**
+- **Un training alla volta su ogni scheda video.**
 - **Le descrizioni del captioner sono una bozza.** Le scrive un modello ascoltando solo l'audio, e nessuno le controlla: leggile prima di allenare. Solo su Windows.
 - **Anche i testi del transcriber sono una bozza.** Può capire male delle parole e può scrivere una lingua in lettere latine invece che nella sua scrittura: leggili prima di allenare. Solo su Windows.
 - **Gli spartiti sono una bozza, e una novità.** Li scrive un modello a orecchio, e non abbiamo ancora misurato se allenare con gli spartiti dia un LoRA migliore.

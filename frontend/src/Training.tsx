@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { post, num, duration, tokenizerName, windows } from './api'
+import { post, num, duration, tokenizerName, windows, cardName, cardsTaken } from './api'
 import { t, tr } from './i18n'
 import RunView from './RunView'
 
@@ -11,14 +11,22 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
 
-  if (st.running) return <>
+  const cards: any[] = st.system.gpus
+  const live = st.running.length > 0 && <>
     <header className="page"><h1>Training</h1><p>{windows()
       ? t('You can close this window: the training carries on. Leave the black Start.bat window open; if it gets closed, start the program again: a training that is still running is found and shown here.',
         'Puoi chiudere questa finestra: il training continua. Lascia aperta la finestra nera di Start.bat; se viene chiusa, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')
       : t('You can close this window: the training carries on. Leave the terminal where start.sh runs open; if it gets closed, start the program again: a training that is still running is found and shown here.',
         'Puoi chiudere questa finestra: il training continua. Lascia aperto il terminale in cui gira start.sh; se viene chiuso, riavvia il programma: un training ancora in corso viene ritrovato e mostrato qui.')}</p></header>
-    <RunView name={st.running} refresh={refresh} />
+    {st.running.map((r: any) => <RunView key={r.name} name={r.name} refresh={refresh} card={cards.length > 1 ? cardName(cards, r.gpu) : undefined} />)}
   </>
+  if (live && cardsTaken(st)) return live
+
+  const free = cards.filter(c => !c.busy)
+  const card = free.find(c => c.uuid === form.gpu) || free[0] || cards[0]       // the one chosen, if nothing is running on it
+  const suggested = card?.suggested_max_tokens || st.system.suggested_max_tokens
+  const busyWith = (c: any) => (c.busy === 'training' ? t(`training ${c.run}`, `training ${c.run}`) : c.busy === 'scores' ? t('writing scores', 'scrive gli spartiti')
+    : c.busy === 'lyrics' ? t('writing lyrics', 'scrive i testi') : t('writing captions', 'scrive le descrizioni'))
 
   const usable = (scan?.songs || []).filter((s: any) => !s.problems.length)
   const role = (s: any) => roles[s.path] || 'train'
@@ -52,7 +60,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const start = async () => {
     setStarting(true); setError('')
     try {
-      await post('/api/train/start', { ...form, target: dit ? 'dit' : 'lm', alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder,
+      await post('/api/train/start', { ...form, target: dit ? 'dit' : 'lm', alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder, gpu: card?.uuid,
         songs: [...train, ...held].map((s: any) => ({ path: s.path, role: role(s) })) })
       await refresh()
     } catch (e: any) { setError(tr(e.message)) } finally { setStarting(false) }
@@ -60,9 +68,12 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
 
   return (
     <>
-      <header className="page"><h1>Training</h1><p>{t('The suggested settings are a good place to start. Each one says what it changes.', 'Le impostazioni proposte vanno bene per iniziare. Ogni voce spiega cosa cambia.')}</p></header>
+      {live}
+      {live ? <header className="page"><h2>{t('Another training, on a free card', 'Un altro training, su una scheda libera')}</h2><p>{t('The songs are the ones chosen now in the Songs tab: to train on another folder, open it there first.',
+        'Le canzoni sono quelle scelte adesso nella scheda Canzoni: per usare un\'altra cartella, aprila prima lì.')}</p></header>
+      : <header className="page"><h1>Training</h1><p>{t('The suggested settings are a good place to start. Each one says what it changes.', 'Le impostazioni proposte vanno bene per iniziare. Ogni voce spiega cosa cambia.')}</p></header>}
       {error && <div className="banner bad">{error}</div>}
-      {last && last.state !== 'running' && <div className="banner">{t('Last training', 'Ultimo training')}: <b>{last.name}</b>. <button className="link" onClick={() => openRun(last.name)}>{t('See the results', 'Vedi i risultati')}</button></div>}
+      {!live && last && last.state !== 'running' && <div className="banner">{t('Last training', 'Ultimo training')}: <b>{last.name}</b>. <button className="link" onClick={() => openRun(last.name)}>{t('See the results', 'Vedi i risultati')}</button></div>}
 
       <section className="card">
         <h2>{t('What to train', 'Cosa allenare')}</h2>
@@ -81,6 +92,15 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           </div>
         </div>
       </section>
+
+      {cards.length > 1 && <section className="card">
+        <h2>{t('Graphics card', 'Scheda video')}</h2>
+        <Field label={t('Train on', 'Allena su')} hint={t('A training uses one card. On the other cards you can start more trainings, with other songs or other settings, while this one runs.',
+          'Un training usa una sola scheda. Sulle altre puoi avviare altri training, con altre canzoni o altre impostazioni, mentre questo lavora.')}>
+          <select value={card?.uuid} onChange={e => updateForm({ gpu: e.target.value })}>
+            {cards.map(c => <option key={c.uuid} value={c.uuid} disabled={!!c.busy}>{cardName(cards, c.uuid)} · {num(c.vram_gb || c.total_gb)} GB{c.busy ? ` · ${busyWith(c)}` : ''}</option>)}
+          </select></Field>
+      </section>}
 
       <section className="card">
         <h2>{t('Settings', 'Impostazioni')}</h2>
@@ -116,8 +136,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <Field label={t('Learning rate', 'Velocità di apprendimento')} hint={t('How much it corrects at each step. 0.0001 is the tested value; higher learns faster but less steadily.',
             'Quanto corregge a ogni passo. 0,0001 è il valore collaudato; più alto impara più in fretta ma in modo meno stabile.')}>{number('lr', 0.000001, 0.01, 'any')}</Field>
           <Field label={t('Maximum length (tokens)', 'Lunghezza massima (token)')} hint={t(
-            `How much of a song fits in the card's memory. With ${num(Number(form.max_tokens) || 0)} tokens, songs longer than ${limitText} lose their ending. Suggested for your card: ${num(st.system.suggested_max_tokens)}.`,
-            `Quanto di una canzone entra nella memoria della scheda. Con ${num(Number(form.max_tokens) || 0)} token le canzoni oltre ${limitText} perdono il finale. Proposta per la tua scheda: ${num(st.system.suggested_max_tokens)}.`)}>{number('max_tokens', 1500, 24000, 250)}</Field>
+            `How much of a song fits in the card's memory. With ${num(Number(form.max_tokens) || 0)} tokens, songs longer than ${limitText} lose their ending. Suggested for your card: ${num(suggested)}.`,
+            `Quanto di una canzone entra nella memoria della scheda. Con ${num(Number(form.max_tokens) || 0)} token le canzoni oltre ${limitText} perdono il finale. Proposta per la tua scheda: ${num(suggested)}.`)}>{number('max_tokens', 1500, 24000, 250)}</Field>
           <Field label={t('Keep only the best LoRA', 'Tieni solo il LoRA migliore')} hint={held.length
             ? t('A LoRA is saved only when the held-out songs reach a new best, and the previous one is deleted. Off: one LoRA every few epochs, as set below.',
               'Il LoRA viene salvato solo quando i brani mai studiati migliorano, e il precedente viene cancellato. Spento: un LoRA ogni tot epoche, come impostato sotto.')
@@ -139,6 +159,12 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         <details>
           <summary>{t('Advanced settings', 'Impostazioni avanzate')}</summary>
           <div className="grid">
+            <Field label={t('Memory and speed', 'Memoria e velocità')} hint={t('Automatic: before each song the program looks at how much graphics memory is free and uses it to go faster: a lot for the DiT, a little for the language model. Choose the least memory if you want to use other programs on the card in the meantime. The LoRA does not change.',
+              'Automatico: prima di ogni canzone il programma guarda quanta memoria della scheda è libera e la usa per andare più veloce: molto per il DiT, poco per il modello di linguaggio. Scegli il minimo se nel frattempo vuoi usare altri programmi sulla scheda. Il LoRA non cambia.')}>
+              <select value={form.checkpointing === 'full' ? 'full' : 'auto'} onChange={e => updateForm({ checkpointing: e.target.value })}>
+                <option value="auto">{t('Automatic', 'Automatico')}</option>
+                <option value="full">{t('Least memory', 'Meno memoria possibile')}</option>
+              </select></Field>
             {!dit && <Field label="Dropout" hint={t('A small dose of randomness that reduces memorising. 0.05 is the tested value.', 'Piccola dose di casualità che riduce l\'imparare a memoria. 0,05 è il valore collaudato.')}>{number('dropout', 0, 0.5, 0.01)}</Field>}
             <Field label={t('Clear improvement (minimum)', 'Miglioramento evidente (minimo)')} hint={t(`How much the held-out number must fall to count as an improvement for the early stop. ${dit ? '0.002' : '0.01'} is a good start.`,
               `Di quanto deve scendere il numero dei brani mai studiati perché conti come miglioramento per lo stop anticipato. ${dit ? '0,002' : '0,01'} va bene per iniziare.`)}>{number('min_delta', 0, 1, 'any')}</Field>

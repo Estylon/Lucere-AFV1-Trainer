@@ -11,33 +11,65 @@ DETACHED = {} if os.name == 'nt' else dict(start_new_session=True, stdin=subproc
 
 
 def torch_info(refresh=False):
-    """PyTorch version and whether it sees the graphics card, asked once from a helper process."""
+    """PyTorch version and the graphics cards it sees, asked once from a helper process. gpu, vram_gb: the first card's."""
     global _torch
     if _torch is None or refresh:
         code = ('import json,torch;ok=torch.cuda.is_available();'
-                'print(json.dumps(dict(version=torch.__version__,cuda=ok,gpu=torch.cuda.get_device_name(0) if ok else None,'
-                'vram_gb=round(torch.cuda.get_device_properties(0).total_memory/2**30,1) if ok else None)))')
+                'cards=[torch.cuda.get_device_properties(i) for i in range(torch.cuda.device_count())] if ok else [];'
+                'cards=[dict(uuid=str(getattr(c,"uuid","")),name=c.name,vram_gb=round(c.total_memory/2**30,1)) for c in cards];'
+                'print(json.dumps(dict(version=torch.__version__,cuda=ok,cards=cards,gpu=cards[0]["name"] if ok else None,'
+                'vram_gb=cards[0]["vram_gb"] if ok else None)))')
         try:
             out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
             _torch = json.loads(out.stdout.strip().splitlines()[-1])
         except Exception as error:
-            _torch = dict(version=None, cuda=False, gpu=None, vram_gb=None, error=str(error)[:300])
+            _torch = dict(version=None, cuda=False, cards=[], gpu=None, vram_gb=None, error=str(error)[:300])
     return _torch
 
 
-def gpu_now():
+def _card_id(uuid):
+    return uuid if not uuid or uuid.startswith(('GPU-', 'MIG-')) else f'GPU-{uuid}'
+
+
+def gpus():
+    """The graphics cards this program can use, in PyTorch's order, with how busy each is now.
+
+    A card is known by its uuid: its number is not the same for PyTorch and for nvidia-smi on every machine.
+    used_gb, total_gb, util and temp are None where nvidia-smi does not tell them.
+    """
+    def number(text):
+        try:
+            return float(text)
+        except ValueError:
+            return None
+
+    now = {}
     try:
-        out = subprocess.run(['nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu', '--format=csv,noheader,nounits'],
-                             capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW).stdout
-        u, m, t, c = [float(x) for x in out.strip().splitlines()[0].split(',')]
-        return dict(util=u, used_gb=round(m / 1024, 1), total_gb=round(t / 1024, 1), temp=c)
+        out = subprocess.run(['nvidia-smi', '--query-gpu=uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu',
+                              '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW).stdout
+        for line in out.strip().splitlines():
+            uuid, name, util, used, total, temp = [x.strip() for x in line.split(',')]
+            used, total = number(used), number(total)
+            now[uuid] = dict(uuid=uuid, name=name, util=number(util), temp=number(temp),
+                             used_gb=None if used is None else round(used / 1024, 1), total_gb=None if total is None else round(total / 1024, 1))
     except Exception:
-        return None
+        pass
+    cards = torch_info().get('cards') or []
+    if not cards:                       # PyTorch sees none: what the machine has is still shown
+        return list(now.values())
+    blank = dict(util=None, used_gb=None, total_gb=None, temp=None)
+    return [dict(now.get(_card_id(c['uuid']), blank), uuid=_card_id(c['uuid']), name=c['name'], vram_gb=c['vram_gb']) for c in cards]
+
+
+def on_card(uuid):
+    """The environment that makes a process see one card only, the one with this uuid. Nothing to say with a single card."""
+    return dict(CUDA_VISIBLE_DEVICES=uuid) if uuid and len(torch_info().get('cards') or []) > 1 else {}
 
 
 def suggested_max_tokens(vram_gb):
-    """Longest example the card holds. 24 GB was measured (8,750 tokens peak at 18 GB); the smaller sizes are estimates."""
-    for size, tokens in ((23, 8750), (19, 7500), (15, 6000), (11, 4500), (7, 2500)):
+    """Longest example the card holds with room to spare. Measured on a 24 GB card: 2,500 tokens take 6.6 GB in all, 4,000
+    7.4, 8,500 10.2, 12,000 12.9, with every layer checkpointed. The other programs, the screen among them, take 1 to 3."""
+    for size, tokens in ((23, 12000), (15, 8750), (11, 6000), (7, 2500)):
         if vram_gb and vram_gb >= size:
             return tokens
     return 2000

@@ -421,7 +421,7 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _start_engine(layers, log, spec):
+def _start_engine(layers, log, spec, env):
     """Start llama.cpp's server on this machine only, with the model of `spec` (the captioner or the transcriber),
     and wait until it is loaded. Returns its port."""
     global _engine
@@ -430,7 +430,7 @@ def _start_engine(layers, log, spec):
     _engine = subprocess.Popen([str(engine_dir() / 'llama-server.exe'), '-m', str(models / spec['model']),
                                 '--mmproj', str(models / spec['projector']), '-ngl', str(layers), '-c', str(CONTEXT),
                                 '-np', '1', '--host', '127.0.0.1', '--port', str(port)],
-                               stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=str(engine_dir()),
+                               stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=str(engine_dir()), env=dict(os.environ, **env),
                                creationflags=NO_WINDOW)
     _tie_to_me(_engine)
     began = time.time()
@@ -474,9 +474,10 @@ def job():
     return dict(_job, written=list(_job.get('written', [])), failed=list(_job.get('failed', [])), notes=list(_job.get('notes', [])))
 
 
-def start(folder, what='captions', vram_gb=None, free_gb=None):
+def start(folder, what='captions', vram_gb=None, free_gb=None, card=None, env=None):
     """Write the missing captions (what='captions') or the missing lyrics (what='lyrics') of a folder, in the
-    background. Returns how many songs it will listen to."""
+    background. Returns how many songs it will listen to. card: the uuid of the graphics card to use, env: what
+    makes the engine see that one only."""
     lyrics = what == 'lyrics'
     if not available():
         raise ValueError('The captioner is available on Windows only')
@@ -497,8 +498,8 @@ def start(folder, what='captions', vram_gb=None, free_gb=None):
         _stop.clear()
         _job.clear()
         _job.update(state='running', what='lyrics' if lyrics else 'captions', folder=str(Path(folder)), total=len(songs), done=0,
-                    current='', written=[], failed=[], notes=[], error=None, loading=True)
-        threading.Thread(target=_work, args=(songs, layers, lyrics), name='captioner', daemon=True).start()
+                    current='', written=[], failed=[], notes=[], error=None, loading=True, gpu=card)
+        threading.Thread(target=_work, args=(songs, layers, lyrics, env or {}), name='captioner', daemon=True).start()
         return len(songs)
 
 
@@ -507,14 +508,14 @@ def stop():
     _stop_engine()
 
 
-def _work(songs, layers, lyrics):
+def _work(songs, layers, lyrics, env):
     paths.DATA.mkdir(parents=True, exist_ok=True)
     try:
         with open(paths.DATA / 'captioner.log', 'w', encoding='utf-8', errors='replace') as log:
             try:
                 if lyrics:
                     _check_transcriber()
-                port = _start_engine(layers, log, paths.TRANSCRIBER if lyrics else paths.CAPTIONER)
+                port = _start_engine(layers, log, paths.TRANSCRIBER if lyrics else paths.CAPTIONER, env)
                 _job['loading'] = False
                 for song in songs:
                     if _stop.is_set():

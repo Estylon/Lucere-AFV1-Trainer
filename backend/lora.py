@@ -10,7 +10,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
+
+from .memory import Checkpointing
 
 FLASH_NOTICE = ('ACE Music v1 Flash is licensed under the ACE Music v1 Flash Community License Agreement, '
                 'Copyright © 2026 TimeDomain, Inc. All Rights Reserved.')
@@ -29,20 +30,22 @@ class LoRALinear(nn.Module):
 
 
 class Checkpointed(nn.Module):
-    """Runs one layer under gradient checkpointing, so only one layer's graph is in memory at a time."""
-    def __init__(self, inner):
+    """Runs one layer under gradient checkpointing, unless `memory` finds room to keep its results (see memory.py)."""
+    def __init__(self, inner, index, memory):
         super().__init__()
-        self.inner = inner
+        self.inner, self.index, self.memory = inner, index, memory
 
     def forward(self, hidden_states, *args, **kwargs):
         if torch.is_grad_enabled() and hidden_states.requires_grad:
-            return checkpoint(lambda h: self.inner(h, *args, **kwargs), hidden_states, use_reentrant=False)
+            return self.memory.run(self.index, lambda h: self.inner(h, *args, **kwargs), hidden_states)
         return self.inner(hidden_states, *args, **kwargs)
 
 
-def add_lora(model, layout, rank, alpha, dropout):
+def add_lora(model, layout, rank, alpha, dropout, memory=None):
+    """memory: the Checkpointing that chooses which layers are checkpointed; left out, all of them are."""
     params = nn.ParameterDict()
     layers = model.model.layers
+    memory = memory or Checkpointing(len(layers), 'full')
     for logical, layer in enumerate(layers):
         inner = getattr(layer, 'layer', layer)          # a Boundary wraps the first middle layer of each pass
         for name in TARGETS:
@@ -60,9 +63,9 @@ def add_lora(model, layout, rank, alpha, dropout):
             setattr(inner.get_submodule(parent), leaf, LoRALinear(base, params[key + '/A'], params[key + '/B'], alpha / rank, dropout))
         # the loop boundary stays outside the checkpoint: it carries state from the first pass to the next
         if hasattr(layer, 'layer'):
-            layer.layer = Checkpointed(layer.layer)
+            layer.layer = Checkpointed(layer.layer, logical, memory)
         else:
-            layers[logical] = Checkpointed(layer)
+            layers[logical] = Checkpointed(layer, logical, memory)
     return params
 
 

@@ -15,6 +15,7 @@ import torch
 import torch.nn.functional as F
 
 from . import flash_dit, jobs, latents, paths, tokens
+from .memory import LOOK_EVERY, Checkpointing
 from .train import Run, optimizer_to, prepare
 
 PROMPT_ROWS, LYRIC_ROWS = 192, 384       # how much of the encoded caption and lyrics an excerpt is given: the recipe that was tested
@@ -97,6 +98,7 @@ def main(folder):
         flash_dit.use_fast_delta_rule()
         model, silence, sampler = flash_dit.load_dit(dit_dir)
         params = flash_dit.add_lora(model, cfg['rank'], cfg['alpha'])
+        memory = model.transformer.memory = Checkpointing(len(model.transformer.layers), cfg.get('checkpointing', 'auto'))
         shift = float(sampler.get('shift', 1.0))
         window = int(cfg['window'])
         for d in data:
@@ -184,13 +186,16 @@ def main(folder):
         if held:
             mark['loss'] = base['held']
         step = frames = 0; t0 = time.time(); recent = []
+        # caption, lyrics, the two single rows and the audio: the excerpts are all alike, so one choice serves them all
+        rows = max(d['prompt'].shape[1] + d['lyric'].shape[1] + 2 + min(window, len(d['z'])) for d in train)
+        looked = None
         next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
         stopped = early = False
         while step < total and not stopped and not early:
             order = per_epoch[:]; rng.shuffle(order)
             for index in order:
                 if run.pause_requested():
-                    t0 += run.pause(move)
+                    t0 += run.pause(move); looked = None
                     if run.stop_requested():
                         stopped = True
                         break
@@ -198,19 +203,31 @@ def main(folder):
                 start = rng.randrange(max(1, len(d['z']) - window + 1))
                 u = rng.random()
                 t = min(0.98, max(0.02, shift * u / (1 + (shift - 1) * u)))
-                try:
-                    loss = flow_loss(d, start, t)
-                    loss.backward()
-                except torch.OutOfMemoryError:
-                    raise RuntimeError('Not enough graphics memory for excerpts this long: lower the excerpt length')
+                loss = None
+                for full in (False, True):      # out of memory with some layers not checkpointed: once more with all of them
+                    look = full or looked is None or step < 2 or time.time() - looked > LOOK_EVERY or memory.slowed
+                    if look:
+                        torch.cuda.empty_cache()
+                        memory.plan(rows, full); looked = time.time()
+                    try:
+                        loss = flow_loss(d, start, t)
+                        loss.backward()
+                    except torch.OutOfMemoryError:
+                        loss = None
+                    if loss is not None:
+                        memory.done()
+                        break
+                    if not memory.keep:
+                        raise RuntimeError('Not enough graphics memory for excerpts this long: lower the excerpt length')
+                    memory.failed(); opt.zero_grad(set_to_none=True)
                 torch.nn.utils.clip_grad_norm_(params.values(), 1.0)
                 opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
                 step += 1; frames += min(window, len(d['z'])); recent.append(loss.item())
                 epoch = step / len(per_epoch); el = time.time() - t0
                 if step % 5 == 0 or step == total:
                     run.emit('step', step=step, total=total, epoch=round(epoch, 2), loss=round(float(np.mean(recent)), 4),
-                             tok_s=round(frames / el), peak_gb=round(torch.cuda.max_memory_allocated() / 2**30, 1),
-                             reserved_gb=round(torch.cuda.max_memory_reserved() / 2**30, 1), eta_min=round((total - step) * el / step / 60, 1),
+                             tok_s=round(frames / el), peak_gb=round(memory.peak / 2**30, 1),
+                             reserved_gb=round(memory.reserved / 2**30, 1), kept=memory.keep, layers=memory.layers, eta_min=round((total - step) * el / step / 60, 1),
                              lr=sched.get_last_lr()[0])
                     recent = []
                 if epoch >= next_val - 1e-9 or step == total:

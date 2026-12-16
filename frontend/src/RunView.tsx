@@ -3,7 +3,7 @@ import { get, post, num, minutes, stateLabel, tokenizerName, canOpen } from './a
 import { t, tr } from './i18n'
 import LossChart from './LossChart'
 
-export default function RunView({ name, refresh, results }: { name: string, refresh: () => void, results?: boolean }) {
+export default function RunView({ name, refresh, results, card }: { name: string, refresh: () => void, results?: boolean, card?: string }) {
   const [run, setRun] = useState<any>(null)
   const [error, setError] = useState('')
   const [strength, setStrength] = useState<Record<string, string>>({})
@@ -51,7 +51,7 @@ export default function RunView({ name, refresh, results }: { name: string, refr
       <section className="card">
         <h2>{run.name} <span className={'pill ' + tone}>{label}</span></h2>
         <p className="soft">{run.songs.train === 1 ? t('1 song trained on', '1 canzone studiata') : t(`${run.songs.train} songs trained on`, `${run.songs.train} canzoni studiate`)}{run.songs.held ? t(` · ${run.songs.held} for validation`, ` · ${run.songs.held} di verifica`) : ''} · rank {c.rank} · {num(c.epochs)} {t('epochs', 'epoche')} · {t('learning rate', 'velocità di apprendimento')} {c.lr}
-          {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {dit
+          {card ? <> · {t('graphics card', 'scheda video')} <b>{card}</b></> : ''}{c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {dit
             ? t(`DiT · excerpts of ${num(c.window / 25, 1)} s`, `DiT · estratti di ${num(c.window / 25, 1)} s`)
             : t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}{!dit && run.songs.score > 0 && c.score_share > 0 ? t(` · score in ${num(c.score_share)}% of the examples`, ` · spartito nel ${num(c.score_share)}% degli esempi`) : ''}</p>
           {run.stage?.score_too_long > 0 && <p className="warn-text">{t(`${run.stage.score_too_long} scores are too long for the maximum length and are not used: those songs are studied without.`, `${run.stage.score_too_long} spartiti sono troppo lunghi per la lunghezza massima e non vengono usati: quelle canzoni sono studiate senza.`)}</p>}
@@ -65,6 +65,8 @@ export default function RunView({ name, refresh, results }: { name: string, refr
             {run.pause === 'paused' && <p className="soft">{t(`Step ${num(s.step)} of ${num(s.total)} · epoch ${num(s.epoch, 1)}`, `Passo ${num(s.step)} di ${num(s.total)} · epoca ${num(s.epoch, 1)}`)}</p>}
             {run.pause !== 'paused' && <p className="soft">{t(`Step ${num(s.step)} of ${num(s.total)} · epoch ${num(s.epoch, 1)} · about ${minutes(s.eta_min)} left · ${dit ? `${num(s.tok_s / 25, 1)} seconds of music per second` : `${num(s.tok_s)} tokens per second`} · memory in use ${num(s.reserved_gb, 1)} GB${vram ? ` of ${num(vram, 1)}` : ''}`,
               `Passo ${num(s.step)} di ${num(s.total)} · epoca ${num(s.epoch, 1)} · mancano circa ${minutes(s.eta_min)} · ${dit ? `${num(s.tok_s / 25, 1)} secondi di musica al secondo` : `${num(s.tok_s)} token al secondo`} · memoria usata ${num(s.reserved_gb, 1)} GB${vram ? ` su ${num(vram, 1)}` : ''}`)}</p>}
+            {run.pause !== 'paused' && s.kept > 0 && <p className="soft">{t(`There is memory to spare: ${s.kept} of the ${s.layers} layers are computed once instead of twice, which saves time.`,
+              `C'è memoria libera: ${s.kept} strati su ${s.layers} vengono calcolati una volta sola invece di due, e si risparmia tempo.`)}</p>}
             {run.pause !== 'paused' && vram && s.reserved_gb > vram && <p className="warn-text">{t(dit ? 'The memory needed is more than the card has: training slows down a lot. Stop it and start again with shorter excerpts.' : 'The memory needed is more than the card has: training slows down a lot. Stop it and start again with a lower maximum length.',
               dit ? 'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con estratti più corti.' : 'La memoria richiesta supera quella della scheda: il training rallenta molto. Fermalo e riparti con una lunghezza massima più bassa.')}</p>}
           </>}
@@ -77,11 +79,11 @@ export default function RunView({ name, refresh, results }: { name: string, refr
           {run.pause === 'resuming' && <p className="soft">{t('Loading the model back into the graphics memory…', 'Ricarico il modello nella memoria della scheda video…')}</p>}
           <div className="row">
             {!run.pause && <button disabled={stopping} title={t('Takes the model out of the graphics memory and waits, so that you can open other programs. The training is not lost.', 'Toglie il modello dalla memoria della scheda video e aspetta, così puoi aprire altri programmi. Il training non si perde.')}
-              onClick={() => act(() => post('/api/train/pause', { on: true }))}>{t('Pause and free VRAM', 'Pausa e libera VRAM')}</button>}
+              onClick={() => act(() => post('/api/train/pause', { name, on: true }))}>{t('Pause and free VRAM', 'Pausa e libera VRAM')}</button>}
             {(run.pause === 'paused' || run.pause === 'pausing') && <button className="primary" disabled={stopping}
-              onClick={() => act(() => post('/api/train/pause', { on: false }))}>{run.pause === 'paused' ? t('Reload and continue', 'Ricarica e riprendi') : t('Cancel the pause', 'Annulla la pausa')}</button>}
-            <button disabled={stopping} onClick={() => { setStopping(true); act(() => post('/api/train/stop', {})) }}>{t('Stop and save', 'Ferma e salva')}</button>
-            <button className="danger" onClick={() => { if (confirm(t('Stop right now? Progress made since the last save is lost.', 'Fermare subito? Lo stato raggiunto dopo l\'ultimo salvataggio va perso.'))) act(() => post('/api/train/stop', { force: true })) }}>{t('Stop now', 'Ferma subito')}</button>
+              onClick={() => act(() => post('/api/train/pause', { name, on: false }))}>{run.pause === 'paused' ? t('Reload and continue', 'Ricarica e riprendi') : t('Cancel the pause', 'Annulla la pausa')}</button>}
+            <button disabled={stopping} onClick={() => { setStopping(true); act(() => post('/api/train/stop', { name })) }}>{t('Stop and save', 'Ferma e salva')}</button>
+            <button className="danger" onClick={() => { if (confirm(t('Stop right now? Progress made since the last save is lost.', 'Fermare subito? Lo stato raggiunto dopo l\'ultimo salvataggio va perso.'))) act(() => post('/api/train/stop', { name, force: true })) }}>{t('Stop now', 'Ferma subito')}</button>
           </div>
         </>}
         {run.state === 'done' && <p>{t(`Training completed in ${minutes(run.minutes)}.`, `Training completato in ${minutes(run.minutes)}.`)}</p>}

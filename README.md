@@ -48,7 +48,31 @@ The program uses the graphics card only while a training runs: with no training 
 - **Pause and free VRAM**: at the end of the song (or excerpt) it is working on, the training moves the model, the LoRA and the optimizer's state from the graphics memory to the computer's main memory and waits. The graphics memory is then free for other programs, except a few hundred MB that the paused process keeps. Before the training steps begin (while songs are converted or the model loads) the pause is taken note of and happens as soon as the steps start; **Cancel the pause** withdraws it.
 - **Reload and continue**: the model goes back to the graphics card and the training goes on from the same step, with the same learning rate and the same chart. Nothing is lost and nothing is repeated. If the graphics memory is still taken by another program, the training stays paused and says so: close that program and press the button again.
 
-A paused training needs main memory instead: about as much as it used on the card (around 7.5 GB for a DiT LoRA with the default settings, more for the language model). **Stop and save** and **Stop now** work during a pause too. The time spent in pause is not counted in the speed, in the time left or in the minutes of the training.
+A paused training needs main memory instead: about as much as it used on the card (for the language model, the 4 GB of the model and a little more). **Stop and save** and **Stop now** work during a pause too. The time spent in pause is not counted in the speed, in the time left or in the minutes of the training.
+
+### Graphics memory and speed
+
+To learn from a song, the program needs every layer's intermediate results twice. It can keep them, which is fast but takes a lot of memory, or throw them away and compute them again (*gradient checkpointing*). With **Memory and speed** on **Automatic** (Training tab, advanced settings) the choice is made again before every song, from the graphics memory that is free at that moment and the length of the song: as many layers as fit are kept, the others are computed twice. The result is the same; only time and memory change. **Least memory** keeps none.
+
+Measured on an RTX 4090 with Windows 11, the same songs and the same seed:
+
+| | speed | graphics memory |
+|---|---|---|
+| Language model, previous version | 677 tokens/s | 16.1 GB |
+| Language model, least memory | 904 tokens/s | 8.7 GB |
+| Language model, automatic | 939 tokens/s | 18.8 GB |
+| DiT, previous version (least memory) | 487 frames/s | 3.2 GB |
+| DiT, automatic | 727 frames/s | 6.0 GB |
+
+- **For the DiT it makes a real difference, for the language model a small one.** There most of the gain comes from two lighter calculations that are always on. If you use the card for other things while you train the language model, **Least memory** costs you about 4% of the speed and leaves 10 GB more free.
+- **Automatic leaves about 2.5 GB free** and looks again every 10 seconds at what other programs are using. If you open a heavy one in the middle of a song, both can slow down a lot until that song is finished; then the training takes as little memory as it can for a while.
+- On Linux the choice works from PyTorch's own figures; it has not been tried there.
+
+### More than one graphics card
+
+With several NVIDIA cards, the Training tab asks which one to use. A training works on one card; while it runs you can start another on a free card, with other songs or other settings: open the other folder in the Songs tab, then go back to Training. Each training has its own progress, pause and stop. Captions, lyrics and scores can be written on a free card too, one job at a time. Two cards do not make a single training faster, and their memory is not added up.
+
+This was built and tried on a computer with **one** card, with a second one simulated. If you have two and something does not work, please open an issue.
 
 ### What you keep, and what you can delete
 
@@ -131,7 +155,7 @@ On Windows the program can write the missing captions itself. In **Songs**, when
 - **What it is.** The ACE-Step Captioner, the model the ACE-Step team labelled the training songs of ACE-Step 1.5 with, in the GGUF conversion `dernet/acestep-captioner-GGUF`. It is run by llama.cpp `b10796` with an audio library built from that version and the three patches of [`koda-dernet/acestep-captioner`](https://github.com/koda-dernet/acestep-captioner). The patches' authors report that with llama.cpp's own library the model is given silence that is not in the song, and describes it.
 - **What is downloaded.** 6.8 GB into `vendor\captioner`, by itself after the audio encoder or with its button in Setup: the two model files from Hugging Face, llama.cpp's two official archives for Windows with CUDA, and the audio library from [this repository's releases](https://github.com/Estylon/Lucere-AFV1-Trainer/releases/tag/captioner-engine-b10796-1), where the patches and the build commands are too. Each file comes from a fixed address and is used only if its SHA-256 is the one written in `backend/paths.py`.
 - **What it writes.** English prose, about 80 to 120 words in our trial: genre, instruments, voice, how the song develops. The whole song is listened to (the first ten minutes of a longer one). Read the captions before you train: the model can be wrong, and the file can be corrected with any text editor. It does not write lyrics (the transcriber below does), BPM or key.
-- **What it costs.** On an RTX 4090 the model loads in about 5 seconds and a song of nearly 4 minutes takes about 2 seconds, with about 8 GB of graphics memory in use, freed when it has finished. On a card with less than 11 GB the program keeps part of the model in main memory, with the settings the conversion's authors measured (slower); we have not tried those. It cannot be used while a training is running.
+- **What it costs.** On an RTX 4090 the model loads in about 5 seconds and a song of nearly 4 minutes takes about 2 seconds, with about 8 GB of graphics memory in use, freed when it has finished. On a card with less than 11 GB the program keeps part of the model in main memory, with the settings the conversion's authors measured (slower); we have not tried those. It needs a card where no training is running.
 - **What we do not know.** Flash's page does not say what kind of captions it was trained with. Whether captions this long give a better LoRA than a short list of tags is something we have not measured.
 - **Linux.** Not available yet: the only build that has been tried is the Windows one.
 
@@ -143,7 +167,7 @@ A song without lyrics is trained as instrumental, even when it is sung. In **Son
 - **What is downloaded.** 6.2 GB into `vendor\captioner\models`, by itself after the captioner or with its button in Setup: the two files of [`Esty/acestep-transcriber-GGUF`](https://huggingface.co/Esty/acestep-transcriber-GGUF) on Hugging Face, where the way they were made and what we measured are written too, with its licence and notice. Each file comes from a fixed revision and is used only if its SHA-256 is the one written in `backend/paths.py`.
 - **What it writes.** A `# Languages` line with the language code, then `# Lyrics` with the sections in square brackets (`[Verse 1]`, `[Chorus]`, `[Guitar Solo]`). The trainer reads both, so the song also gets its language. Where it hears no words it writes `[Instrumental]`.
 - **When it gets stuck.** This model now and then repeats one passage until it runs out of room (we saw it once in six trial runs, with the uncompressed model). The program notices, asks again up to three times with freer settings, and if it is stuck every time keeps the first answer cut where the repetition starts. The songs this happened to are listed when it has finished: check those first.
-- **What it costs.** On an RTX 4090 it loads in about 7 seconds and a song of two and a half to four minutes takes 4 to 6 seconds, with about 8 GB of graphics memory in use, freed at the end. It cannot be used while a training is running, or while the captioner is writing.
+- **What it costs.** On an RTX 4090 it loads in about 7 seconds and a song of two and a half to four minutes takes 4 to 6 seconds, with about 8 GB of graphics memory in use, freed at the end. It needs a card where no training is running, and the captioner must have finished.
 - **What we saw, and what we do not know.** In our trial on three Japanese songs it recognised the language of all three, but wrote two in Latin letters and one in Japanese script. We had no reference lyrics to compare with, so how many words it gets right is not measured: read the lyrics before you train. It does not write BPM or key.
 
 ### Songs with a score (optional)
@@ -154,7 +178,7 @@ Flash can work in two ways: from the caption and the lyrics straight to the musi
 - **Non-commercial.** The model's weights are released under **CC BY-NC 4.0**. That is why this is the one download that never starts by itself: press its button only if those terms suit you.
 - **In the training.** For the language model only. The field **Examples with the score (%)**, 50 in a new training, appears when some of the songs to train on have a score: in that share of their examples the score stands between the plan and the music, exactly where Flash puts it, and the model learns to write it and to follow it. The other examples stay as without scores; 0 switches scores off. A score takes 1,300 to 3,200 tokens in our trial, the room of 1 to 2 minutes of music: in those examples a long song loses more of its ending, and a score that would leave under two fifths of the length to the music is not used. **Held-out songs** in the chart, and the choice of the best LoRA, are measured without scores, so that runs with and without can be compared; two more numbers are shown when a held-out song has a score.
 - **How good the scores are.** We tried it on 8 songs made by Flash, whose real score we had: the key was right in all 8, the tempo within 2 BPM, 95% of the chords matched, and in 7 songs 97% or more of the sung notes. In the eighth the voice was taken for an instrument: when a song has lyrics and no sung notes are found, no score is written. On real recordings there is nothing to compare with, and the chords and the tempo can be wrong (a doubled tempo, for one): songs where the program notices something odd are listed at the end.
-- **What it costs.** 5 to 10 seconds a song on an RTX 4090 and about 5 GB of graphics memory, freed at the end. It cannot be used while a training, the captioner or the transcriber is running. Not tried on Linux.
+- **What it costs.** 5 to 10 seconds a song on an RTX 4090 and about 5 GB of graphics memory, freed at the end. It needs a card where no training is running, and the captioner and the transcriber must have finished. Not tried on Linux.
 - **What we do not know.** Whether a LoRA trained with scores is better. We have not yet compared two, with and without, on the same songs.
 
 ## What training does, briefly
@@ -200,7 +224,7 @@ What it needs, on top of the rest:
 - **The audio encoder** (Setup page, 169 MB). To teach the DiT, each recording has to be turned into the "latent" the DiT paints, and Flash's own encoder has not been released. The program uses *AceSpecEncoder V2*, a community encoder (Apache-2.0), fetched at a fixed revision. Its code is one Python file that was read before being adopted; the program loads that file and nothing else from its repository.
 - The complete `dit` folder of the Flash model (`weights.safetensors`, `config.json`, `tokenizer`).
 
-How it trains: each song becomes tokens (as for the other LoRA) and a latent (cached in `data\cache\latents`). The DiT is then shown short excerpts taken at random (12.8 seconds by default), each blended with noise, and asked to recover the real sound from the song's tokens, caption and lyrics: flow matching, the way the model itself was trained. One epoch is as many excerpts as it takes to cover every training song once. With the default settings it uses about 7.5 GB of graphics memory and takes roughly 13 minutes for 15 songs (4 epochs) on an RTX 4090. The trigger word is not used: the DiT reads the description the language model writes for itself, which never contains it. Give each song with lyrics its `language`: without it the DiT training assumes English.
+How it trains: each song becomes tokens (as for the other LoRA) and a latent (cached in `data\cache\latents`). The DiT is then shown short excerpts taken at random (12.8 seconds by default), each blended with noise, and asked to recover the real sound from the song's tokens, caption and lyrics: flow matching, the way the model itself was trained. One epoch is as many excerpts as it takes to cover every training song once. With the default settings it uses about 6 GB of graphics memory once the songs are converted (about 3 with **Least memory**). On an RTX 4090, 15 songs (4 epochs) took roughly 13 minutes with the previous version, which ran at two thirds of today's speed. The trigger word is not used: the DiT reads the description the language model writes for itself, which never contains it. Give each song with lyrics its `language`: without it the DiT training assumes English.
 
 What to expect, from our own tests (two datasets of 13 and 16 songs, one held-out song each, rank 16):
 
@@ -215,10 +239,10 @@ The file is named `<training name>_dit_lora-eNN.safetensors` (about 63 MB at ran
 ## Limits you should know about
 
 - **The tokenizer is not the official one.** Flash's audio tokenizer has not been released; this program uses one of three community tokenizers that imitate it (see [The tokenizers](#the-tokenizers)). Their tokens are close to the real ones but not identical, so a LoRA can bring some artifacts or a drop in quality, and it picks up style and vocal delivery more readily than the exact timbre of a voice.
-- **Long songs.** With 24 GB about 5 minutes of a song fit; the rest of the track is ignored. With less memory the limit is lower. The limits suggested for cards under 24 GB are estimates, not measurements.
+- **Long songs.** With 24 GB the suggested limit holds about 7 minutes of a song (5 with 16 GB, 3 with 12 GB); the rest of the track is ignored. The limits suggested for cards under 24 GB come from the memory measured on a 24 GB card, not from trials on those cards.
 - **The audio encoder is not the official one either.** A DiT LoRA learns from latents made by a community encoder, which are close to what Flash's own would give but not identical. Part of what such a LoRA learns may be the encoder's own colour.
 - **A DiT LoRA is always merged before use.** Flash's engine cannot load one while it runs: Lucere Frequenza Studio merges it into a copy of the `dit` folder by itself, other programs need the folder made by **Build model**.
-- **One training at a time.**
+- **One training at a time on each graphics card.**
 - **The captioner's captions are a draft.** They are written by a model from the audio alone, and nothing checks them: read them before training. Windows only.
 - **The transcriber's lyrics are a draft too.** It can mishear words and can write a language in Latin letters instead of its own script: read them before training. Windows only.
 - **Scores are a draft, and new.** They are written by ear by a model, and we have not yet measured whether training with them gives a better LoRA.

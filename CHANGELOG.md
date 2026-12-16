@@ -5,6 +5,18 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **More than one graphics card**: Training asks which card to use, and a training can run on each card at the same
+  time, each with its own progress, pause and stop. The worker sees only its card (`CUDA_VISIBLE_DEVICES`, by the
+  card's uuid). Captions, lyrics and scores go to the first free card. `gpu` (uuid) in `POST /api/train/start`; `name`
+  in `/api/train/stop` and `/api/train/pause`, needed only when several are running; `system.gpus` in `GET /api/state`
+  replaces `system.gpu`, and `running` is now a list of `{name, gpu}`. Tried with one real card and a simulated second.
+- **Gradient checkpointing chosen from the free memory** (`backend/memory.py`): before every song (every 10 seconds for
+  the DiT) as many layers as fit in the free graphics memory keep their results instead of computing them twice.
+  What a layer takes is measured while it runs; on Windows the memory of other programs is read from `nvidia-smi`,
+  because PyTorch does not see it there. 2.5 GB are left free; running out of memory tries the song again with every layer
+  checkpointed, and a step over twice as slow as usual makes the next ones use as little as they can. Same losses. On an
+  RTX 4090 the DiT goes from 487 to 727 frames/s; the language model gains about 4%. `checkpointing`: `auto` or `full`
+  ("Least memory").
 - **Captions for the songs that have none** (Windows): in Songs, a box counts the songs without a caption and one
   button has the ACE-Step Captioner listen to each and write `Song.caption.txt` next to the audio. A file that is
   already there is never replaced. The model (GGUF conversion `dernet/acestep-captioner-GGUF`, MIT) is run by
@@ -99,6 +111,14 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
+- **Training the language model is about a third faster and takes about half the memory** with the same settings (677 to
+  904 tokens/s and 16.1 to 8.7 GB reserved on an RTX 4090 with Windows, every layer checkpointed). The attention no
+  longer writes down the whole length x length table where PyTorch has no flash attention (its Windows builds), the
+  linear attention uses the chunked calculation the DiT training already used, and the output layer works on 256
+  tokens at a time. On ten songs the gradients are as close to a double-precision reference as before (1.8% away on
+  average, 2.0% before).
+- The suggested maximum length is now 12,000 tokens with 24 GB (it was 8,750), 8,750 with 16 GB and 6,000 with 12 GB.
+- Two trainings may convert the same song at the same moment: a cache file gets its name only when it is whole.
 - Reached through an address that is not its own computer's, the program still answers `forbidden`, and now says
   why and how to get in (`--remote`). `http://[::1]:<port>` counts as its own computer.
 - The links inside a built model are made from the full path of the model folder (on Linux a relative path would

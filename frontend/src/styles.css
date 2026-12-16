@@ -39,6 +39,8 @@ code { font: 0.9em ui-monospace, Consolas, monospace; background: color-mix(in s
 @media (prefers-reduced-motion: reduce) { .mark.live { animation: none; } }
 .gpu { margin-top: auto; padding: 12px 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .gpu small { color: var(--soft); }
+.gpu .one + .one { margin-top: 10px; }
+.field select { width: 100%; }
 .meter, .bar { height: 7px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 11%, transparent); overflow: hidden; margin: 6px 0; }
 .meter i, .bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.4s; }
 .bar { height: 9px; margin: 10px 0 6px; }

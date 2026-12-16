@@ -1,5 +1,5 @@
 """Real audio -> the music tokens Flash's language model writes (25 per second, 32,768 values)."""
-import hashlib, sys
+import hashlib, os, sys
 from pathlib import Path
 
 import numpy as np
@@ -81,5 +81,7 @@ def song_tokens(tokenizer, path, kind, song=None):
     if head > 50:
         codes = codes[head - 5:]
     TOKEN_CACHE.mkdir(parents=True, exist_ok=True)
-    np.savez(f, codes=codes.astype(np.int32), head=head, tail=tail)
+    part = f.with_name(f'{f.stem}.{os.getpid()}.part.npz')       # whole before it has its name: another training may be reading
+    np.savez(part, codes=codes.astype(np.int32), head=head, tail=tail)
+    os.replace(part, f)
     return codes.astype(np.int32), head, tail

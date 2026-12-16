@@ -78,8 +78,9 @@ def job():
     return dict(_job, written=list(_job.get('written', [])), failed=list(_job.get('failed', [])), notes=list(_job.get('notes', [])))
 
 
-def start(folder, free_gb=None):
-    """Write the missing scores of a folder, in the background. Returns how many songs it will listen to."""
+def start(folder, free_gb=None, card=None, env=None):
+    """Write the missing scores of a folder, in the background. Returns how many songs it will listen to.
+    card: the uuid of the graphics card to use, env: what makes the worker see that one only."""
     if not installed():
         raise ValueError('SheetSage2-Refined is not installed yet')
     with _lock:
@@ -94,8 +95,8 @@ def start(folder, free_gb=None):
         _stop.clear()
         _job.clear()
         _job.update(state='running', folder=str(Path(folder)), total=len(songs), done=0, current='', written=[], failed=[],
-                    notes=[], error=None, loading=True)
-        threading.Thread(target=_follow, args=(songs,), name='scores', daemon=True).start()
+                    notes=[], error=None, loading=True, gpu=card)
+        threading.Thread(target=_follow, args=(songs, env or {}), name='scores', daemon=True).start()
         return len(songs)
 
 
@@ -105,14 +106,14 @@ def stop():
         _worker.terminate()
 
 
-def _follow(songs):
+def _follow(songs, extra):
     """Run the worker and keep the job's state up to date with what it says."""
     global _worker
     paths.DATA.mkdir(parents=True, exist_ok=True)
     finished = False
     try:
         with open(paths.DATA / 'scores.log', 'w', encoding='utf-8', errors='replace') as log:
-            env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', HF_HUB_OFFLINE='1')
+            env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', HF_HUB_OFFLINE='1', **extra)
             _worker = subprocess.Popen([sys.executable, '-u', '-m', 'backend.scores'], cwd=str(paths.ROOT), env=env, text=True,
                                        encoding='utf-8', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                        creationflags=NO_WINDOW, **DETACHED)

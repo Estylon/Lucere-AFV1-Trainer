@@ -198,6 +198,7 @@ class Tower(nn.Module):
         self.load_state_dict({**state, 'norm.weight': norm}, assign=True, strict=True)
         with torch.device(device):
             self.rotary = qwen.Qwen3_5TextRotaryEmbedding(config)
+        self.memory = None              # for training: the Checkpointing that chooses which layers are checkpointed
         self.requires_grad_(False)
         self.eval()
 
@@ -236,8 +237,12 @@ class Tower(nn.Module):
     def forward(self, hidden, positions, reverse=None, audio_start=None):
         for index, layer in enumerate(self.layers):
             step = lambda x, index=index, layer=layer: self.layer(index, layer, x, positions, reverse, audio_start)
-            # while training, only one layer's graph is kept in memory at a time
-            hidden = checkpoint(step, hidden, use_reentrant=False) if torch.is_grad_enabled() else step(hidden)
+            if not torch.is_grad_enabled():
+                hidden = step(hidden)
+            elif self.memory is not None:
+                hidden = self.memory.run(index, step, hidden)
+            else:                       # only one layer's graph is kept in memory at a time
+                hidden = checkpoint(step, hidden, use_reentrant=False)
         return self.norm(hidden)
 
 

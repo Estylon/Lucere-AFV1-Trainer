@@ -4,7 +4,7 @@ Flash's own audio encoder was not released. AceSpecEncoder V2 is a community enc
 recording, the latent Flash's decoder would turn back into that recording. Its code is one Python file, downloaded
 with its weights at a pinned revision and loaded from that file by path.
 """
-import hashlib, importlib.util, sys
+import hashlib, importlib.util, os, sys
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +44,9 @@ def song_latent(encoder, path):
     if not np.isfinite(z).all():
         raise ValueError('the encoder returned values that are not numbers')
     LATENT_CACHE.mkdir(parents=True, exist_ok=True)
-    np.save(f, z.astype(np.float16))
+    part = f.with_name(f'{f.stem}.{os.getpid()}.part.npy')       # whole before it has its name: another training may be reading
+    np.save(part, z.astype(np.float16))
+    os.replace(part, f)
     return z.astype(np.float16)
 
 

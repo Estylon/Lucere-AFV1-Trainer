@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { post, duration, minutes, num, examplePath } from './api'
+import { post, duration, minutes, num, examplePath, cardsTaken } from './api'
 import { t, tr } from './i18n'
 import { FolderField } from './Setup'
 
@@ -65,10 +65,10 @@ function Missing({ kind, st, scan, need, asking, write }: any) {
             : !cap.ready ? <p className="soft">{lyrics ? t('The transcriber runs on the captioner\'s engine, which is not downloaded yet: see the captioner box on the Setup page.', 'Il transcriber gira sul motore del captioner, che non è ancora scaricato: vedi il riquadro del captioner nella pagina Preparazione.')
               : t('The captioner is not downloaded yet: see its box on the Setup page.', 'Il captioner non è ancora scaricato: vedi il suo riquadro nella pagina Preparazione.')}</p>
             : <div className="row">
-              <button className="primary" disabled={asking || writing || !!st.running} onClick={() => write('/api/captioner/start', kind)}>
+              <button className="primary" disabled={asking || writing || cardsTaken(st)} onClick={() => write('/api/captioner/start', kind)}>
                 {lyrics ? (one ? t('Write the missing lyrics', 'Scrivi il testo mancante') : t(`Write the lyrics of the ${n} songs`, `Scrivi i ${n} testi mancanti`))
                   : (one ? t('Write the missing caption', 'Scrivi la descrizione mancante') : t(`Write the ${n} missing captions`, `Scrivi le ${n} descrizioni mancanti`))}</button>
-              {st.running && <span className="soft">{t('A training is running: this can be done when it has finished.', 'C\'è un training in corso: si può fare quando è finito.')}</span>}
+              {cardsTaken(st) && <span className="soft">{t('A training is running: this can be done when it has finished.', 'C\'è un training in corso: si può fare quando è finito.')}</span>}
               {writing && !mine && <span className="soft">{t('Captions or lyrics are being written: one job at a time.', 'Si stanno già scrivendo descrizioni o testi: un lavoro alla volta.')}</span>}
             </div>}
         </>}
@@ -111,9 +111,9 @@ function Scores({ st, scan, need, asking, write }: any) {
           {sc.downloading ? <p className="soft">{t('SheetSage2-Refined is being downloaded: its progress is on the Setup page.', 'SheetSage2-Refined è in scaricamento: l\'avanzamento è nella pagina Preparazione.')}</p>
             : !sc.ready ? <p className="soft">{t('It is not downloaded: if you want it, its box is the last one of the Setup page. Without it the training works as always.', 'Non è scaricato: se lo vuoi, il suo riquadro è l\'ultimo della pagina Preparazione. Senza, il training funziona come sempre.')}</p>
             : <div className="row">
-              <button disabled={asking || writing || other || !!st.running} onClick={() => write('/api/scorer/start')}>
+              <button disabled={asking || writing || other || cardsTaken(st)} onClick={() => write('/api/scorer/start')}>
                 {one ? t('Write the missing score', 'Scrivi lo spartito mancante') : t(`Write the ${n} missing scores`, `Scrivi i ${n} spartiti mancanti`)}</button>
-              {st.running && <span className="soft">{t('A training is running: this can be done when it has finished.', 'C\'è un training in corso: si può fare quando è finito.')}</span>}
+              {cardsTaken(st) && <span className="soft">{t('A training is running: this can be done when it has finished.', 'C\'è un training in corso: si può fare quando è finito.')}</span>}
               {(other || (writing && !mine)) && <span className="soft">{t('The graphics card is busy with another job: one at a time.', 'La scheda video sta già facendo un altro lavoro: uno alla volta.')}</span>}
             </div>}
         </>}

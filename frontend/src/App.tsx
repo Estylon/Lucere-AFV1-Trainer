@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { get, post, num, setHost, windows } from './api'
+import { get, post, num, setHost, windows, cardName } from './api'
 import { lang, setLang, t, Lang } from './i18n'
 import Setup from './Setup'
 import Dataset from './Dataset'
@@ -32,8 +32,9 @@ export default function App() {
     const saved = st.settings.form || {}
     setForm({ ...st.defaults, max_tokens: st.system.suggested_max_tokens, name: '', trigger: '', target: 'lm', ...saved,
       dit: { ...st.dit_defaults, ...(saved.dit || {}) } })
+    if (!st.system.gpus) return
     const ready = st.system.torch.cuda && st.tokenizer.ready && st.model.usable
-    setTab(st.running ? 'training' : ready ? 'dataset' : 'setup')
+    setTab(st.running.length ? 'training' : ready ? 'dataset' : 'setup')
   }, [st])
 
   const updateForm = (patch: any) => setForm((f: any) => {
@@ -48,6 +49,9 @@ export default function App() {
       'Il programma non risponde. Controlla che la finestra da cui è stato avviato sia ancora aperta: la finestra nera di Start.bat su Windows, il terminale di start.sh su Linux.')
     : t('Starting…', 'Avvio…')}</div>
   setHost(st.system)
+  // The program was updated while it was open: these pages are new, the server that answers them is still the old one.
+  if (!st.system.gpus) return <div className="boot">{t('The program has been updated. Close it and start it again to go on: a training in progress is not lost, it is found again at the next start.',
+    'Il programma è stato aggiornato. Chiudilo e riavvialo per continuare: un training in corso non si perde, viene ritrovato al prossimo avvio.')}</div>
 
   const TABS: { id: Tab, label: string, hint: string }[] = [
     { id: 'setup', label: t('Setup', 'Preparazione'), hint: t('What you need to begin', 'Cosa serve per partire') },
@@ -61,10 +65,10 @@ export default function App() {
   const marks: Record<Tab, string> = {
     setup: ready.system && ready.tokenizer && ready.model ? 'ok' : 'todo',
     dataset: songs.some((s: any) => (roles[s.path] || 'train') === 'train') ? 'ok' : 'todo',
-    training: st.running ? 'live' : '',
+    training: st.running.length ? 'live' : '',
     results: st.runs.length ? String(st.runs.length) : '',
   }
-  const gpu = st.system.gpu
+  const gpus: any[] = st.system.gpus
 
   return (
     <div className="shell" key={language}>
@@ -81,11 +85,13 @@ export default function App() {
           </button>
         ))}
         <div className="gpu">
-          {gpu ? <>
-            <div>{st.system.torch.gpu || t('Graphics card', 'Scheda video')}</div>
-            <div className="meter"><i style={{ width: `${100 * gpu.used_gb / gpu.total_gb}%` }} /></div>
-            <small>{num(gpu.used_gb, 1)} {t('of', 'di')} {num(gpu.total_gb, 0)} GB · {num(gpu.util)}% · {num(gpu.temp)}°C</small>
-          </> : <small>{t('Graphics card not detected', 'Scheda video non rilevata')}</small>}
+          {gpus.map(gpu => <div className="one" key={gpu.uuid}>
+            <div>{cardName(gpus, gpu.uuid)}</div>
+            {gpu.used_gb != null && gpu.total_gb != null && <div className="meter"><i style={{ width: `${100 * gpu.used_gb / gpu.total_gb}%` }} /></div>}
+            <small>{[gpu.used_gb != null && gpu.total_gb != null && `${num(gpu.used_gb, 1)} ${t('of', 'di')} ${num(gpu.total_gb, 0)} GB`,
+              gpu.util != null && `${num(gpu.util)}%`, gpu.temp != null && `${num(gpu.temp)}°C`].filter(Boolean).join(' · ')}</small>
+          </div>)}
+          {!gpus.length && <small>{t('Graphics card not detected', 'Scheda video non rilevata')}</small>}
           <div className="credit">{t('Made for', 'Fatto per')} <a href="https://acemusic.ai" target="_blank" rel="noreferrer">ACE Music</a> v1 Flash</div>
           <div className="lang" role="group" aria-label="Language">
             <button className={language === 'en' ? 'on' : ''} aria-pressed={language === 'en'} onClick={() => switchLanguage('en')}>English</button>
