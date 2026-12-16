@@ -18,7 +18,7 @@ import torch.nn as nn
 import yaml
 
 SYSTEM_PROMPT = '# Instruction\nGenerate audio semantic tokens based on the given conditions:\n\n'
-REFERENCE = '\n\n# Reference\nnone\nuse_abc: false'
+REFERENCE = '\n\n# Reference\nnone\nuse_abc: '      # true when a score comes between the plan and the music
 MUSIC_VOCAB = 32768
 CONTEXT = 24576
 REQUIRED = ('lm/model.safetensors', 'lm/config.json', 'lm/tokenizer.json', 'lm/loop/weights.safetensors')
@@ -55,9 +55,9 @@ def user_prompt(caption, lyrics):
     return (head + f'# Lyric\n{lyrics}\n')[:4096]
 
 
-def chat_prompt(caption, lyrics):
+def chat_prompt(caption, lyrics, score=False):
     return (f'<|im_start|>system\n{SYSTEM_PROMPT.rstrip()}<|im_end|>\n'
-            f'<|im_start|>user\n{user_prompt(caption, lyrics)}{REFERENCE}<|im_end|>\n'
+            f'<|im_start|>user\n{user_prompt(caption, lyrics)}{REFERENCE}{str(bool(score)).lower()}<|im_end|>\n'
             '<|im_start|>assistant\n')
 
 
@@ -77,6 +77,11 @@ def plan_text(song, frames, with_caption=True):
     if t:
         d['timesignature'] = int(t) if t.isdigit() else t
     return '<think>\n' + yaml.dump(d, sort_keys=True, allow_unicode=True) + '</think>'
+
+
+def score_block(score):
+    """The score as it stands between the plan and the music (acemusic/lm/stages.py): (its opening, what the model writes)."""
+    return '\n<abc>\n', score + '\n</abc>'
 
 
 def music_token_range(tokenizer):

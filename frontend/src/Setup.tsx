@@ -43,7 +43,7 @@ const ABOUT: Record<string, () => any> = {
 export default function Setup({ st, refresh, next, changed }: any) {
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
-  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder, cap = st.captioner
+  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder, cap = st.captioner, tra = st.transcriber, sco = st.scorer
   const chosen = tk.items.find((item: any) => item.id === tk.selected)
   const allReady = torch.cuda && tk.ready && m.usable
   const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }
@@ -79,7 +79,7 @@ export default function Setup({ st, refresh, next, changed }: any) {
         <label className="inline soft"><input type="checkbox" checked={tk.auto !== false}
           onChange={e => act(() => post('/api/settings', { auto_download: e.target.checked }))} />
           {cap?.available
-            ? t('Download by itself what is missing: the selected tokenizer, then the audio encoder, then the captioner', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio, poi il captioner')
+            ? t('Download by itself what is missing: the selected tokenizer, then the audio encoder, then the captioner and the transcriber', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio, poi il captioner e il transcriber')
             : t('Download by itself what is missing: the selected tokenizer, then the audio encoder', 'Scarica da solo quello che manca: il tokenizer selezionato, poi l\'encoder audio')}</label>
         <div className="choices" role="radiogroup" aria-label={t('Audio tokenizer', 'Tokenizer audio')}>
           {tk.items.map((item: any) => {
@@ -151,6 +151,40 @@ export default function Setup({ st, refresh, next, changed }: any) {
         </>}
         {cap.available && !cap.ready && !cap.downloading && <button disabled={!!tk.busy} onClick={() => act(() => post('/api/captioner/download'))}>{t('Download', 'Scarica')} ({num(cap.total / 1e9, 1)} GB)</button>}
         {cap.error && <pre className="log">{cap.error}</pre>}
+      </section>}
+
+      {cap && tra?.offered && <section className="card">
+        <h2>{t('Optional', 'Facoltativo')} · {t('Transcriber, to write the missing lyrics', 'Transcriber, per scrivere i testi mancanti')} <Status ok={tra.downloading ? 'busy' : tra.ready}>
+          {tra.downloading ? t('downloading', 'scaricamento') : tra.ready ? t('ready', 'pronto') : tra.present ? t('needs the captioner', 'serve il captioner') : t('not downloaded', 'da scaricare')}</Status></h2>
+        <p>{t('A model that listens to a song and writes its lyrics, with the section marks and the language. A song without lyrics is trained as instrumental, even when it is sung: on the Songs page one button has the transcriber write the lyrics of every song that has none. Lyrics that are already there are never replaced. If all your songs have their lyrics you can skip it.',
+          'Un modello che ascolta una canzone e ne scrive il testo, con i segni delle sezioni e la lingua. Una canzone senza testo viene studiata come strumentale, anche se è cantata: nella pagina Canzoni un pulsante fa scrivere al transcriber il testo di ogni canzone che non ne ha. Un testo che c\'è già non viene mai sostituito. Se tutte le tue canzoni hanno il testo puoi saltarlo.')}</p>
+        <p className="soft">{t('This is the ACE-Step Transcriber by the ACE-Step team (MIT licence), converted by us to the same compact form as the captioner with the tools of llama.cpp b10796 and published on Hugging Face. It runs on the captioner\'s engine and takes about 8 GB of graphics memory while it writes; a song takes a few seconds. Every file is used only if its SHA-256 is the expected one. It can mishear words, and now and then it gets stuck repeating a passage: the trainer notices, asks it again, and lists the songs to check.',
+          'È l\'ACE-Step Transcriber del team di ACE-Step (licenza MIT), convertito da noi nella stessa forma compatta del captioner con gli strumenti di llama.cpp b10796 e pubblicato su Hugging Face. Gira sul motore del captioner e occupa circa 8 GB di memoria video mentre scrive; una canzone richiede pochi secondi. Ogni file viene usato solo se il suo SHA-256 è quello atteso. Può capire male delle parole, e ogni tanto si incanta a ripetere un passaggio: il trainer se ne accorge, glielo richiede, ed elenca le canzoni da controllare.')} <span className="repo">{tra.repo} · {tra.gguf_repo}</span></p>
+        {tra.present && !cap.ready && !tra.downloading && <p className="warn-text">{t('Its files are here, but it runs on the captioner\'s engine: download the captioner in the box above.',
+          'I suoi file ci sono, ma gira sul motore del captioner: scarica il captioner nel riquadro qui sopra.')}</p>}
+        {tra.downloading && <>
+          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (tra.bytes || 0) / tra.total)}%` }} /></div>
+          <p className="soft">{num((tra.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(tra.total / 1e6)} MB</p>
+        </>}
+        {!tra.present && !tra.downloading && tra.downloadable && <button disabled={!!tk.busy || cap.downloading} onClick={() => act(() => post('/api/transcriber/download'))}>{t('Download', 'Scarica')} ({num(tra.total / 1e9, 1)} GB)</button>}
+        {tra.error && <pre className="log">{tra.error}</pre>}
+      </section>}
+
+      {sco && <section className="card">
+        <h2>{t('Optional', 'Facoltativo')} · {t('SheetSage2-Refined, to write the scores', 'SheetSage2-Refined, per scrivere gli spartiti')} <Status ok={sco.downloading ? 'busy' : sco.ready}>
+          {sco.downloading ? t('downloading', 'scaricamento') : sco.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
+        <p>{t('A model that listens to a song and writes its score: bars, sections, key, chords and melody. Flash can compose with a score, and with this your LoRA can be trained that way too. New and still being tried: we have not shown yet that a LoRA trained with scores is better. You can skip it.',
+          'Un modello che ascolta una canzone e ne scrive lo spartito: battute, sezioni, tonalità, accordi e melodia. Flash può comporre con uno spartito, e con questo anche il tuo LoRA può essere allenato così. È una novità ancora in prova: non abbiamo ancora dimostrato che un LoRA allenato con gli spartiti sia migliore. Puoi saltarlo.')}</p>
+        <p className="warn-text">{t('Its model is for non-commercial use only (CC BY-NC 4.0). That is why it is never downloaded by itself: press the button only if that suits you.',
+          'Il suo modello è solo per uso non commerciale (CC BY-NC 4.0). Per questo non viene mai scaricato da solo: premi il pulsante solo se ti va bene.')}</p>
+        <p className="soft">{t('It is anime-song\'s fine-tune of SheetSage2 by m-a-p; its code is MIT. The program fetches only the files it uses, at fixed revisions, and uses each only if its SHA-256 is the expected one. It takes about 5 GB of graphics memory while it works and 5 to 10 seconds a song on an RTX 4090. On 8 songs made by Flash, whose real score we had, it got the key right in all 8, 95% of the chords and, in 7, 97% or more of the sung notes; on real recordings expect more mistakes.',
+          'È la versione di anime-song di SheetSage2, di m-a-p; il suo codice è MIT. Il programma scarica solo i file che usa, a revisioni fisse, e usa ognuno solo se il suo SHA-256 è quello atteso. Occupa circa 5 GB di memoria video mentre lavora e impiega 5-10 secondi a canzone su una RTX 4090. Su 8 canzoni fatte da Flash, di cui avevamo lo spartito vero, ha azzeccato la tonalità in tutte e 8, il 95% degli accordi e, in 7, almeno il 97% delle note cantate; sulle registrazioni reali aspettati più errori.')} <span className="repo">{sco.repo}</span></p>
+        {sco.downloading && <>
+          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (sco.bytes || 0) / sco.total)}%` }} /></div>
+          <p className="soft">{num((sco.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(sco.total / 1e6)} MB</p>
+        </>}
+        {!sco.ready && !sco.downloading && <button disabled={!!tk.busy} onClick={() => act(() => post('/api/scorer/download'))}>{t('Download', 'Scarica')} ({num(sco.total / 1e9, 1)} GB)</button>}
+        {sco.error && <pre className="log">{sco.error}</pre>}
       </section>}
 
       <div className="actions">

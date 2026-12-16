@@ -5,14 +5,14 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit, parse_qs, unquote
 
-from . import captioner, dataset, flash_dit, flash_lm, jobs, paths, system, tokens
+from . import captioner, dataset, flash_dit, flash_lm, jobs, paths, scores, system, tokens
 
 # Remote access (start with --remote): the key every request must then carry. None = this machine only.
 ACCESS = dict(key=None)
 COOKIE = 'lucere_key'
 
 DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7,
-                keep_best=True, patience=6, min_delta=0.01)
+                keep_best=True, patience=6, min_delta=0.01, score_share=50)
 # For a LoRA on the DiT: an epoch is one pass over every song in excerpts of `window` seconds, and the numbers move less.
 DIT_DEFAULTS = dict(rank=16, alpha=16, lr=1e-4, epochs=4, save_every=1, val_every=1, seed=7, keep_best=True, patience=2,
                     min_delta=0.002, window=12.8)
@@ -31,7 +31,8 @@ def state():
                             suggested_max_tokens=system.suggested_max_tokens(torch.get('vram_gb')),
                             # what the page needs to name the right files and to know which buttons can work here
                             platform=sys.platform, picker=system.can_pick(), opener=system.can_open()),
-                tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), captioner=system.captioner_state(),
+                tokenizer=system.tokenizer_state(), encoder=system.encoder_state(), captioner=system.captioner_state(), transcriber=system.transcriber_state(),
+                scorer=system.scorer_state(),
                 model=model_state(),
                 settings=paths.load_settings(), defaults=DEFAULTS, dit_defaults=DIT_DEFAULTS,
                 running=jobs.running(), runs=jobs.all_runs(), root=str(paths.ROOT), now=time.time())
@@ -47,23 +48,45 @@ def scan(folder):
             song['tokens_ready'] = False
         song['lyrics_chars'] = len(song['lyrics'])
         song['needs_caption'] = captioner.needs_caption(song)      # the captioner can write one for it
+        song['needs_lyrics'] = captioner.needs_lyrics(song)        # and the transcriber its lyrics
+        song['needs_score'] = scores.needs_score(song)             # and SheetSage2-Refined its score
     return result
 
 
 def start_captions(body):
-    """Have the captioner write the missing captions of a folder. The graphics card is one: not during a training."""
+    """Have the captioner write the missing captions of a folder, or (what='lyrics') the transcriber its missing
+    lyrics. The graphics card is one: not during a training."""
+    what = 'lyrics' if body.get('what') == 'lyrics' else 'captions'
     if jobs.running():
-        raise ValueError('A training is running: the captioner can be used when it has finished')
+        raise ValueError('A training is running: captions and lyrics can be written when it has finished')
+    if scores.busy():
+        raise ValueError('Scores are being written: wait for them to finish, or stop')
     if system.captioner_state()['downloading']:
         raise ValueError('The captioner is still being downloaded: wait for it to finish')
+    if what == 'lyrics' and system.transcriber_state()['downloading']:
+        raise ValueError('The transcriber is still being downloaded: wait for it to finish')
     gpu = system.gpu_now()
-    return captioner.start(str(body.get('folder') or ''), system.torch_info().get('vram_gb'),
+    return captioner.start(str(body.get('folder') or ''), what, system.torch_info().get('vram_gb'),
                            gpu['total_gb'] - gpu['used_gb'] if gpu else None)
+
+
+def start_scores(body):
+    """Have SheetSage2-Refined write the missing scores of a folder. Not while anything else uses the graphics card."""
+    if jobs.running():
+        raise ValueError('A training is running: scores can be written when it has finished')
+    if captioner.busy():
+        raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
+    if system.scorer_state()['downloading']:
+        raise ValueError('SheetSage2-Refined is still being downloaded: wait for it to finish')
+    gpu = system.gpu_now()
+    return scores.start(str(body.get('folder') or ''), gpu['total_gb'] - gpu['used_gb'] if gpu else None)
 
 
 def start_training(body):
     if captioner.busy():
-        raise ValueError('The captioner is writing captions: wait for it to finish, or stop it')
+        raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
+    if scores.busy():
+        raise ValueError('Scores are being written: wait for them to finish, or stop')
     model = model_state()
     if not model['usable']:
         raise ValueError('The Flash model folder is not valid')
@@ -74,13 +97,14 @@ def start_training(body):
         raise ValueError('The audio tokenizer is not installed yet')
     if not system.torch_info().get('cuda'):
         raise ValueError('PyTorch cannot see an NVIDIA graphics card')
-    songs = []
+    songs, sheets = [], {}
     for item in body.get('songs', []):
         song = dataset.read_song(item['path'])       # read again here: the page only says which files and which role
         if song['problems']:
             continue
         songs.append(dict({k: song[k] for k in ('name', 'path', 'caption', 'lyrics', 'bpm', 'keyscale', 'timesignature', 'language')},
                           role='held' if item.get('role') == 'held' else 'train'))
+        sheets[song['path']] = song['score']
     if not any(s['role'] == 'train' for s in songs):
         raise ValueError('No usable song to train on')
     name = body.get('name') or Path(body.get('dataset_dir') or 'training').name
@@ -104,6 +128,10 @@ def start_training(body):
     # a field left empty in the form falls back to the suggested value
     number = lambda key, kind, low, high: min(high, max(low, kind(DEFAULTS[key] if body.get(key) in (None, '') else body[key])))
     rank = number('rank', int, 1, 256)
+    share = number('score_share', float, 0, 100)
+    if share:
+        for song in songs:
+            song['score'] = sheets.get(song['path'], '')
     config = dict(name=name, model_dir=model['path'],
                   dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind, trigger=str(body.get('trigger') or '').strip()[:40],
                   rank=rank, alpha=number('alpha', float, 0.1, 512) if body.get('alpha') else float(rank),
@@ -113,7 +141,7 @@ def start_training(body):
                   seed=number('seed', int, 0, 999999),
                   keep_best=bool(DEFAULTS['keep_best'] if body.get('keep_best') is None else body['keep_best']),
                   patience=0.0 if body.get('patience') == 0 else number('patience', float, 1, 500),
-                  min_delta=number('min_delta', float, 0.0, 1.0))
+                  min_delta=number('min_delta', float, 0.0, 1.0), score_share=share)
     return jobs.start(config)
 
 
@@ -237,6 +265,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/captioner/download':
                 system.download_captioner()
                 return self.reply(200, system.captioner_state())
+            if path == '/api/transcriber/download':
+                system.download_transcriber()
+                return self.reply(200, system.transcriber_state())
+            if path == '/api/scorer/download':
+                system.download_scorer()
+                return self.reply(200, system.scorer_state())
+            if path == '/api/scorer/start':
+                return self.reply(200, dict(songs=start_scores(body)))
+            if path == '/api/scorer/stop':
+                scores.stop()
+                return self.reply(200, dict(ok=True))
             if path == '/api/captioner/start':
                 return self.reply(200, dict(songs=start_captions(body)))
             if path == '/api/captioner/stop':

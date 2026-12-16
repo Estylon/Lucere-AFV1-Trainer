@@ -190,12 +190,13 @@ def summary(folder, detail=False, live=...):
     pause = ('paused' if asked else 'resuming') if off else 'pausing' if asked else None
     out = dict(name=folder.name, state=state, created=folder.stat().st_ctime, folder=str(folder),
                config={k: v for k, v in cfg.items() if k != 'songs'},
-               songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs'])),
+               songs=dict(train=sum(s.get('role') != 'held' for s in cfg['songs']), held=sum(s.get('role') == 'held' for s in cfg['songs']),
+                          score=sum(bool(s.get('score')) for s in cfg['songs'])),
                stage=stage, step=step, gpu=start_ev, pause=pause, pause_message=turn.get('message') if off else None, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
                minutes=(last('done') or {}).get('minutes'),
                checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=round((folder / file).stat().st_size / 1e6))
                             for e in ev if e['t'] == 'saved' for file in [saved_file(folder, e['file'])] if file],
-               vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held') if k in e} for e in ev if e['t'] == 'val'],
+               vals=[{k: e[k] for k in ('step', 'epoch', 'train', 'held', 'held_given_score', 'held_score') if k in e} for e in ev if e['t'] == 'val'],
                skipped=[dict(name=e['name'], reason=e['reason']) for e in ev if e['t'] == 'skip'],
                tokenized=[e for e in ev if e['t'] == 'tokenize'][-1:] or None,
                merged=merged(folder))

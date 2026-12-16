@@ -46,6 +46,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
     : Math.ceil(train.length * (Number(form.epochs) || 0) / Math.max(1, Number(form.accum) || 1))
   const limit = ((Number(form.max_tokens) || 0) - 1200) / 25
   const limitText = limit > 0 ? duration(limit) : '0:00'
+  const scored = train.filter((s: any) => s.score).length     // songs whose score can be used
   const last = st.runs[0]
 
   const start = async () => {
@@ -131,6 +132,9 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <Field label={t('Check every (epochs)', 'Verifica ogni (epoche)')} hint={t('How often progress is measured. Each check takes some tens of seconds.', 'Ogni quanto misurare i progressi. Ogni verifica costa qualche decina di secondi.')}>{number('val_every', 1, 500)}</Field>
           <Field label={t('Songs per step', 'Canzoni per passo')} hint={t('1 = one correction after every song (more corrections, best with few songs). 4 = steadier corrections, for large datasets.',
             '1 = una correzione dopo ogni canzone (più correzioni, consigliato con poche canzoni). 4 = correzioni più stabili, per dataset grandi.')}>{number('accum', 1, 16)}</Field>
+          {scored > 0 && <Field label={t('Examples with the score (%)', 'Esempi con lo spartito (%)')} hint={t(
+            `${scored} of the ${train.length} songs to train on have a score. This share of their examples carries it, the rest does not, so the LoRA learns both ways of working. 0 = as without scores. A score takes the room of 1 to 2 minutes of music, so in those examples a long song loses more of its ending.`,
+            `${scored} delle ${train.length} canzoni da studiare hanno lo spartito. Questa parte dei loro esempi lo contiene, il resto no, così il LoRA impara tutti e due i modi di lavorare. 0 = come senza spartiti. Uno spartito occupa il posto di 1-2 minuti di musica, quindi in quegli esempi una canzone lunga perde più finale.`)}>{number('score_share', 0, 100, 5)}</Field>}
         </div>}
         <details>
           <summary>{t('Advanced settings', 'Impostazioni avanzate')}</summary>
@@ -152,6 +156,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
           {dit ? t(` · excerpts of ${num(excerpt, 1)} s`, ` · estratti di ${num(excerpt, 1)} s`)
             : form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
+          {!dit && scored > 0 && Number(form.score_share) > 0 && t(` · ${scored} with their score, in ${num(Number(form.score_share))}% of the examples`, ` · ${scored} con lo spartito, nel ${num(Number(form.score_share))}% degli esempi`)}
           {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{(dit || st.tokenizer.selected === 'flash-audiotok-lm') && <> · encoder <b>{st.encoder.label}</b></>}</p>
         {dit && <p className="soft">{t('The trigger word is not used here: the DiT reads the description the language model writes for itself, and that one never contains it.',
           'La parola chiave qui non si usa: il DiT legge la descrizione che il modello di linguaggio scrive per sé, e quella non la contiene mai.')}</p>}

@@ -53,7 +53,8 @@ export default function RunView({ name, refresh, results }: { name: string, refr
         <p className="soft">{run.songs.train === 1 ? t('1 song trained on', '1 canzone studiata') : t(`${run.songs.train} songs trained on`, `${run.songs.train} canzoni studiate`)}{run.songs.held ? t(` · ${run.songs.held} for validation`, ` · ${run.songs.held} di verifica`) : ''} · rank {c.rank} · {num(c.epochs)} {t('epochs', 'epoche')} · {t('learning rate', 'velocità di apprendimento')} {c.lr}
           {c.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{c.trigger}</code></> : ''} · {dit
             ? t(`DiT · excerpts of ${num(c.window / 25, 1)} s`, `DiT · estratti di ${num(c.window / 25, 1)} s`)
-            : t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}</p>
+            : t(`up to ${num(c.max_tokens)} tokens per song`, `fino a ${num(c.max_tokens)} token per canzone`)} · {tokenizerName(c.tokenizer)}{!dit && run.songs.score > 0 && c.score_share > 0 ? t(` · score in ${num(c.score_share)}% of the examples`, ` · spartito nel ${num(c.score_share)}% degli esempi`) : ''}</p>
+          {run.stage?.score_too_long > 0 && <p className="warn-text">{t(`${run.stage.score_too_long} scores are too long for the maximum length and are not used: those songs are studied without.`, `${run.stage.score_too_long} spartiti sono troppo lunghi per la lunghezza massima e non vengono usati: quelle canzoni sono studiate senza.`)}</p>}
 
         {live && <>
           <p className="stage">{run.pause === 'paused' ? t('Training paused', 'Training in pausa') : STAGES[stage] || t('Preparing', 'Preparazione')}{stopping ? t(' · stop requested, saving and closing…', ' · arresto richiesto, salvo e chiudo…') : ''}</p>
@@ -97,6 +98,8 @@ export default function RunView({ name, refresh, results }: { name: string, refr
         {first && last && <div className="facts">
           <div className="fact"><span>{t('Trained songs', 'Brani studiati')}</span><b>{num(first.train, digits)} → {num(last.train, digits)}</b></div>
           {last.held != null && <div className="fact"><span>{t('Held-out songs', 'Brani mai studiati')}</span><b>{num(first.held, digits)} → {num(last.held, digits)}</b></div>}
+          {last.held_given_score != null && <div className="fact"><span>{t('Held-out, score given', 'Mai studiati, con spartito')}</span><b>{num(first.held_given_score, digits)} → {num(last.held_given_score, digits)}</b></div>}
+          {last.held_score != null && <div className="fact"><span>{t('Their scores', 'I loro spartiti')}</span><b>{num(first.held_score, digits)} → {num(last.held_score, digits)}</b></div>}
         </div>}
         <LossChart steps={dit ? [] : run.steps || []} vals={run.vals} fine={dit} />
         <p className="soft">{dit ? t('The number is how far the sound the model paints is from the real recording, measured every time on the same excerpts with the same noise: the lower, the closer. It moves little (a few hundredths over a whole training). If "trained songs" keeps falling while "held-out songs" stops falling or rises, the model is memorising the songs: a LoRA from an earlier epoch is the better pick.',

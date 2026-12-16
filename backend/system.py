@@ -2,7 +2,7 @@
 import json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import captioner, paths
+from . import captioner, paths, scores
 
 _torch = None
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -61,7 +61,7 @@ def tokenizer_state():
     """Every tokenizer the program knows, which one new trainings use, and the download in progress if any."""
     busy = _download[1] if _download is not None and _download[0].poll() is None else None
     failed = _download[1] if _download is not None and _download[0].poll() not in (None, 0) else None
-    busy, failed = (None if kind in ('encoder', 'captioner') else kind for kind in (busy, failed))
+    busy, failed = (None if kind in ('encoder', 'captioner', 'transcriber', 'scorer') else kind for kind in (busy, failed))
     chosen = paths.selected_tokenizer()
     items = []
     for kind, spec in paths.TOKENIZERS.items():
@@ -167,6 +167,55 @@ def download_captioner():
                                          'from backend import captioner; captioner.fetch()')
 
 
+def transcriber_state():
+    """The transcriber (the model that writes the missing lyrics). `offered` is false where it cannot be had: not on
+    Windows, or its files are neither here nor published anywhere yet; the interface then does not show it."""
+    spec = paths.TRANSCRIBER
+    busy = _download is not None and _download[1] == 'transcriber' and _download[0].poll() is None
+    failed = _download is not None and _download[1] == 'transcriber' and _download[0].poll() not in (None, 0)
+    log = _download_log('transcriber')
+    present, downloadable = captioner.transcriber_present(), captioner.transcriber_downloadable()
+    return dict(label=spec['label'], repo=spec['repo'], gguf_repo=spec['gguf_repo'], offered=captioner.available() and (present or downloadable or busy),
+                downloadable=downloadable, total=sum(item['bytes'] for item in spec['files']),
+                ready=present and captioner.installed() and not busy, present=present, downloading=busy,
+                bytes=captioner.fetched_bytes(spec) if busy else None,
+                error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None)
+
+
+def download_transcriber():
+    """Fetch the transcriber's two files in a helper process, each checked against its SHA-256."""
+    if not captioner.available():
+        raise ValueError('The captioner is available on Windows only')
+    if not captioner.transcriber_downloadable():
+        raise ValueError('The transcriber is not published yet: there is no address to download it from')
+    with _lock:
+        if not _busy():
+            _start_download('transcriber', f'import sys; sys.path.insert(0, {str(paths.ROOT)!r}); '
+                                           'from backend import captioner; captioner.fetch_transcriber()')
+
+
+def scorer_state():
+    """The score writer: there or not, its download, and what it is doing."""
+    spec = paths.SCORER
+    busy = _download is not None and _download[1] == 'scorer' and _download[0].poll() is None
+    failed = _download is not None and _download[1] == 'scorer' and _download[0].poll() not in (None, 0)
+    log = _download_log('scorer')
+    return dict(label=spec['label'], repo=spec['repo'], folder=str(spec['folder']), total=scores.total_bytes(),
+                ready=scores.installed() and not busy, downloading=busy,
+                bytes=captioner.fetched_bytes(spec) if busy else None,
+                error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None,
+                job=scores.job())
+
+
+def download_scorer():
+    """Fetch the score writer in a helper process, each file checked against its SHA-256. Only when asked: its weights
+    are for non-commercial use, so whoever uses the program decides (auto_download leaves it out)."""
+    with _lock:
+        if not _busy():
+            _start_download('scorer', f'import sys; sys.path.insert(0, {str(paths.ROOT)!r}); '
+                                      'from backend import scores; scores.fetch()')
+
+
 # ---------------------------------------------------------------- downloads that start by themselves
 def auto_enabled():
     """On unless it was switched off in Setup."""
@@ -175,7 +224,7 @@ def auto_enabled():
 
 def auto_download():
     """Start the next download that is missing: the selected tokenizer, then the audio encoder, then the captioner
-    (where it can run).
+    and the transcriber (where they can run, and the transcriber once it is published).
 
     One at a time, and each thing only once by itself since the program started: after a failure (no network,
     a full disk) its button in Setup is what tries again. Returns what it started, if anything.
@@ -188,7 +237,9 @@ def auto_download():
         kind = paths.selected_tokenizer()
         for name, missing, start in ((kind, not paths.tokenizer_ready(kind), lambda: download_tokenizer(kind)),
                                      ('encoder', not paths.encoder_ready(), download_encoder),
-                                     ('captioner', captioner.available() and not captioner.installed(), download_captioner)):
+                                     ('captioner', captioner.available() and not captioner.installed(), download_captioner),
+                                     ('transcriber', captioner.available() and captioner.transcriber_downloadable()
+                                      and not captioner.transcriber_present(), download_transcriber)):
             if missing and name not in _auto_tried:
                 _auto_tried.add(name)
                 start()

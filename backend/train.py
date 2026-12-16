@@ -15,9 +15,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_lm, jobs, lora, paths, tokens
+from . import flash_lm, jobs, lora, paths, score_text, tokens
 
-KINDS = ('plan', 'music', 'end')
+KINDS = ('plan', 'score', 'music', 'end')
 
 
 class Run:
@@ -80,21 +80,27 @@ def short_caption(caption, rng):
     return ' '.join(parts[:1 if len(parts) < 3 or rng.random() < 0.6 else 2])
 
 
-def encode(tok, first_code, song, codes, trigger, mode, rng):
-    """Token ids of one training example and, per token, what it is: 'prompt' (not learned), 'plan', 'music', 'end'.
+def encode(tok, first_code, song, codes, trigger, mode, rng, score=None):
+    """Token ids of one training example and, per token, what it is: 'prompt' (not learned), 'plan', 'score', 'music', 'end'.
 
     mode: 'full' = the whole description; 'short' = its first sentence or two; 'nocap' = no description at all.
     Seeing all three makes the LoRA work with long prompts, short prompts and no style prompt.
+    score: the song's score, which then stands between the plan and the music, as when Flash is asked to write one.
     """
+    if score:       # the plan is written before the score and agrees with it: what the song's files do not say comes from there
+        song = dict(song, **{k: v for k, v in score_text.facts(score).items() if not song.get(k)})
     if mode == 'nocap':
-        chat = flash_lm.chat_prompt('', song['lyrics'])
+        chat = flash_lm.chat_prompt('', song['lyrics'], bool(score))
         plan = flash_lm.plan_text(song, len(codes), with_caption=False)
     else:
         caption = short_caption(song['caption'], rng) if mode == 'short' else song['caption']
-        chat = flash_lm.chat_prompt(trigger + caption, song['lyrics'])
+        chat = flash_lm.chat_prompt(trigger + caption, song['lyrics'], bool(score))
         plan = flash_lm.plan_text(song, len(codes))
-    enc = tok(chat + plan + '\n\n', add_special_tokens=False, return_offsets_mapping=True)
-    kinds = ['plan' if len(chat) <= start < len(chat) + len(plan) else 'prompt' for start, _ in enc['offset_mapping']]
+    opening, written = flash_lm.score_block(score) if score else ('', '')
+    enc = tok(chat + plan + opening + written + '\n\n', add_special_tokens=False, return_offsets_mapping=True)
+    after_plan = len(chat) + len(plan)
+    first, last = after_plan + len(opening), after_plan + len(opening) + len(written)
+    kinds = ['plan' if len(chat) <= start < after_plan else 'score' if first <= start < last else 'prompt' for start, _ in enc['offset_mapping']]
     ids = enc['input_ids'] + [first_code + int(c) for c in codes] + [tok.convert_tokens_to_ids('<|im_end|>')]
     return ids, kinds + ['music'] * len(codes) + ['end']
 
@@ -207,9 +213,20 @@ def main(folder):
         trigger = trigger + ', ' if trigger else ''
         limit = int(cfg['max_tokens'])
 
-        def example(song, codes, mode):
-            ids, kinds = encode(tok, first_code, song, codes, trigger, mode, rng)
+        def example(song, codes, mode, score=None):
+            ids, kinds = encode(tok, first_code, song, codes, trigger, mode, rng, score)
             return ids[:limit], kinds[:limit]        # only songs longer than the card can hold lose their tail
+
+        # The songs' scores: that part of the examples of a song that has one carries it, the others do not, so the LoRA
+        # knows both ways of working. A score so long that it leaves under two fifths of the length to the music is left out.
+        share = float(cfg.get('score_share') or 0) / 100
+        sheets, too_long = {}, 0
+        for song, codes in data:
+            if share > 0 and song.get('score'):
+                if len(encode(tok, first_code, song, [], trigger, 'full', rng, song['score'])[0]) <= limit * 0.6:
+                    sheets[song['path']] = song['score']
+                else:
+                    too_long += 1
 
         accum = max(1, int(cfg.get('accum', 1)))
         total = math.ceil(len(train) * cfg['epochs'] / accum)
@@ -224,6 +241,9 @@ def main(folder):
         check = {'train': [example(s, c, 'full') for s, c in train[:3]]}
         if held:
             check['held'] = [example(s, c, 'full') for s, c in held]
+        # The best LoRA is judged on the same number with or without scores; these two are only shown: the music of the
+        # held-out songs when their score is given, and the score itself.
+        sheet_check = [example(s, c, 'full', sheets[s['path']]) for s, c in held if s['path'] in sheets]
         cut = sum(len(c) + 1200 > limit for _, c in train)
 
         @torch.no_grad()
@@ -233,6 +253,12 @@ def main(folder):
             for name, rows in check.items():
                 torch.cuda.empty_cache()
                 out[name] = round(float(np.mean([loss_parts(model, ids, kinds)['music'] for ids, kinds in rows])), 4)
+            if sheet_check:
+                rows = []
+                for ids, kinds in sheet_check:
+                    torch.cuda.empty_cache()
+                    rows.append(loss_parts(model, ids, kinds))
+                out['held_given_score'], out['held_score'] = (round(float(np.mean([r[k] for r in rows])), 4) for k in ('music', 'score'))
             lora.set_training(model, True)
             torch.cuda.empty_cache()
             run.emit('val', step=step, epoch=round(epoch, 2), **out)
@@ -241,7 +267,8 @@ def main(folder):
         def save(epoch, step, name=None):
             name = name or jobs.lora_name(run.folder.name, f'e{int(round(epoch)):02d}')
             lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
-                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind))
+                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind,
+                                                          songs_with_score=sum(s['path'] in sheets for s, _ in train)))
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
             return name
 
@@ -269,7 +296,8 @@ def main(folder):
             return patience > 0 and epoch - mark['epoch'] >= patience - 1e-6
 
         run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),
-                 parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), truncated=cut, warmup=warmup)
+                 parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), truncated=cut, warmup=warmup,
+                 with_score=sum(s['path'] in sheets for s, _ in train), score_too_long=too_long, score_share=round(share * 100))
         model.eval(); lora.set_training(model, True)
         base = verify(0, 0)
         if held:
@@ -287,7 +315,8 @@ def main(folder):
                         stopped = True
                         break
                 r = rng.random(); mode = 'full' if r < 0.6 else 'short' if r < 0.85 else 'nocap'
-                ids, kinds = example(song, codes, mode)
+                sheet = sheets.get(song['path'])     # asked only of songs that have one: without scores nothing changes
+                ids, kinds = example(song, codes, mode, sheet if sheet and rng.random() < share else None)
                 torch.cuda.empty_cache()   # cached blocks of other sizes would push the next song into slow shared memory
                 try:
                     res = loss_parts(model, ids, kinds, backward=True)

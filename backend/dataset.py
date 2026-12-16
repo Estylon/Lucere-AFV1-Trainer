@@ -11,6 +11,8 @@ or text files, one per thing, named "<song>.<what>.txt" or "<song>.<what>_<anyth
   Song.lyrics.txt    (what: lyrics, lyric, testo)
   Song.txt           the caption, followed by the lyrics if the file has them
 
+A score in Flash's own ABC layout can be next to them, as Song.abc: it is optional (scores.py writes it).
+
 A text file may be split by "# Caption", "# Lyrics", "# Language", "# BPM", "# Key" header lines.
 The .json comes first; text files fill in what it does not give. Only the caption is required. Without lyrics
 the song is treated as instrumental.
@@ -18,6 +20,8 @@ the song is treated as instrumental.
 import json
 import re
 from pathlib import Path
+
+from . import score_text
 
 AUDIO = ('.mp3', '.wav', '.flac', '.ogg')
 NAMES = dict(caption=('caption', 'prompt', 'description', 'tags'), lyrics=('lyrics', 'lyric'), bpm=('bpm',),
@@ -91,7 +95,7 @@ def text_files(audio):
 def read_song(audio):
     """The fields the trainer uses for one audio file, where they came from, and what is wrong with it (if anything)."""
     audio = Path(audio)
-    song = dict(name=audio.stem, path=str(audio), caption='', lyrics='', bpm=None, keyscale='', timesignature='', language='',
+    song = dict(name=audio.stem, path=str(audio), caption='', lyrics='', bpm=None, keyscale='', timesignature='', language='', score='',
                 seconds=None, sources={}, problems=[], warnings=[])
     side = audio.with_suffix('.json')
     instrumental = False
@@ -125,9 +129,21 @@ def read_song(audio):
     short = lambda name: '*' + name[len(audio.stem):]      # "*.lyrics.txt": the song's name is already on the row
     for field, files in extra.items():
         song['warnings'].append(f'More than one {field} file: using {short(song["sources"][field])}, not {", ".join(map(short, files))}')
+    song['instrumental'] = instrumental          # the .json says so: nobody should go looking for its lyrics
     if instrumental:
         song['lyrics'] = ''
         song['sources'].pop('lyrics', None)
+    sheet = audio.with_suffix('.abc')
+    if sheet.is_file():
+        try:
+            text = score_text.tidy(read_text(sheet))
+            wrong = score_text.problem(text)
+        except OSError as error:
+            text, wrong = '', str(error)
+        if wrong:
+            song['warnings'].append(f'The score in {short(sheet.name)} is not used: {wrong}')
+        else:
+            song['score'], song['sources']['score'] = text, sheet.name
     song['caption'] = str(song['caption'] or '').strip()
     song['lyrics'] = str(song['lyrics'] or '')
     song['timesignature'] = str(song['timesignature'] or '')

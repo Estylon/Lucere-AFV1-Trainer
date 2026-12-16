@@ -17,6 +17,30 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   song of nearly 4 minutes, about 8 GB of graphics memory. The settings for cards under 11 GB are the ones the
   conversion's authors measured and were not tried here. `POST /api/captioner/download`, `/start` (`folder`),
   `/stop`; `captioner` in `GET /api/state`. Not on Linux yet.
+- **Lyrics for the songs that have none** (Windows): in Songs, a second box counts the songs without lyrics and one
+  button has the ACE-Step Transcriber listen to each and write `Song.lyrics.txt`, with the language, next to the
+  audio. A file that is already there is never replaced, and a song where no words are heard gets `[Instrumental]`.
+  The model (MIT) was converted by us to GGUF with llama.cpp `b10796` (`backend/convert_transcriber.py`), published
+  as `Esty/acestep-transcriber-GGUF` on Hugging Face, and runs on the captioner's engine. Downloaded by itself after
+  the captioner (6.2 GB), or with its button in Setup; every file is checked against a SHA-256 written in
+  `backend/paths.py`. When the model gets stuck repeating a passage it is asked again with freer settings, up to
+  three times, then cut where the repetition starts; those songs are listed at the end. On an RTX 4090: about 7
+  seconds to load, 4 to 6 seconds a song, about 8 GB of graphics memory. `POST /api/transcriber/download`;
+  `POST /api/captioner/start` takes `what: "lyrics"`; `transcriber` in `GET /api/state`; `needs_lyrics` on each song
+  of `/api/scan`.
+- **Scores (optional)**: a song can have a score next to it, `Song.abc`, in the ABC layout Flash itself writes. In a
+  training of the language model, a share of the examples of those songs (`score_share`, 50% in a new training, 0 =
+  off) then carries the score between the plan and the music and says `use_abc: true`, as when Flash is asked for a
+  score; checked against the official engine's own prompt on 70 scores written by Flash. Without scores the examples
+  are the same as before, token for token. The held-out loss that picks the best LoRA is still measured without scores;
+  `held_given_score` and `held_score` are logged next to it.
+  One button in Songs has *SheetSage2-Refined* (anime-song) write the missing scores: code MIT, weights **CC BY-NC
+  4.0, non-commercial**, so it is downloaded only with its button in Setup (3 GB; every file is checked against a
+  SHA-256 written in `backend/paths.py`). On 8 songs made by Flash it matched the key in 8, 95% of the chords and, in
+  7, 97% or more of the sung notes; when it does not tell the voice from the instruments no score is written. 5 to 10
+  seconds a song and about 5 GB of graphics memory on an RTX 4090. Whether a LoRA trained with scores is better has
+  not been measured. `POST /api/scorer/download`, `/start` (`folder`), `/stop`; `scorer` in `GET /api/state`;
+  `needs_score` and `score` on each song of `/api/scan`. Not tried on Linux.
 - **Linux**: `install.sh` and `start.sh` do what `Install.bat` and `Start.bat` do. On Linux a training runs in a
   session of its own, so Ctrl+C in the terminal, or closing it, stops the program and not the training; a training
   left running is recognised by its start time, read from `/proc`. "Browse…" uses `zenity` or `kdialog` and is left

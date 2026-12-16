@@ -1,12 +1,15 @@
-"""Captions for the songs that have none, written by a model that listens to them.
+"""Captions and lyrics for the songs that have none, written by two models that listen to them.
 
-The model is the ACE-Step Captioner (the one the ACE-Step team labelled its own training songs with), in the GGUF
-conversion that llama.cpp runs. llama.cpp's server is started for the time the songs take and stopped at the end,
-so the graphics memory is the trainer's again. What is downloaded, from where and with which SHA-256 is in paths.py.
+The models are the ACE-Step Captioner (the one the ACE-Step team labelled its own training songs with) and its twin,
+the ACE-Step Transcriber, in the compact form that llama.cpp runs. llama.cpp's server is started for the time the
+songs take and stopped at the end, so the graphics memory is the trainer's again. What is downloaded, from where
+and with which SHA-256 is in paths.py.
 
-  fetch()            run in a helper process: download, check, put the engine together
-  start(folder, ..)  write "<song>.caption.txt" for every song of the folder that has no caption
-A caption file that is already there is never replaced.
+  fetch()                  run in a helper process: download, check, put the engine together
+  fetch_transcriber()      the same for the transcriber's two files
+  start(folder, what, ..)  write "<song>.caption.txt" (what='captions') or "<song>.lyrics.txt" (what='lyrics')
+                           for every song of the folder that has none
+A file that is already there is never replaced.
 """
 import base64, hashlib, http.client, io, json, os, platform, shutil, socket, ssl, subprocess, sys, threading, time
 import urllib.error, urllib.request, zipfile
@@ -15,6 +18,11 @@ from pathlib import Path
 from . import dataset, paths
 
 PROMPT = '*Task* Describe this audio in detail'      # the one the model was trained with
+LYRICS_PROMPT = '*Task* Transcribe this audio in detail'
+LYRICS_TOKENS = 2048        # the longest transcript; one that reaches it was either cut or is a loop (see _lyrics)
+# When the transcriber gets stuck repeating a passage it is asked again, each time freer to move on:
+# (temperature, repeat penalty). The same steps ai-toolkit takes for this model.
+RETRIES = ((0.4, 1.2), (0.7, 1.3), (1.0, 1.5))
 CONTEXT = 16384             # tokens: a song takes about 25 a second, so this holds the ten minutes below
 MAX_SECONDS = 600           # of a longer song, only the first ten minutes are listened to
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -30,6 +38,8 @@ def available():
 
 
 def _place(item):
+    if 'place' in item:                 # a file of another component says itself where it goes
+        return item['place']
     folder = paths.CAPTIONER['folder']
     return folder / ('models' if item['kind'] == 'model' else 'download') / item['name']
 
@@ -59,14 +69,55 @@ def total_bytes():
     return sum(item['bytes'] for item in paths.CAPTIONER['files'])
 
 
-def fetched_bytes():
+def fetched_bytes(spec=None):
     """How much of the download is on disk, for the progress bar."""
     done = 0
-    for item in paths.CAPTIONER['files']:
+    for item in (spec or paths.CAPTIONER)['files']:
         target = _place(item)
         part = target.with_name(target.name + '.part')
         done += target.stat().st_size if target.is_file() else part.stat().st_size if part.is_file() else 0
     return done
+
+
+# ---------------------------------------------------------------- the transcriber's files
+def transcriber_present():
+    """Both files of the transcriber are in the models folder, with the expected size. Their SHA-256 is checked when
+    they are downloaded, or the first time they are used (_check_transcriber)."""
+    return all(_place(item).is_file() and _place(item).stat().st_size == item['bytes'] for item in paths.TRANSCRIBER['files'])
+
+
+def transcriber_downloadable():
+    """Its files have an address to be downloaded from (paths.py)."""
+    return all(item.get('url') for item in paths.TRANSCRIBER['files'])
+
+
+def _transcriber_marker():
+    return paths.CAPTIONER['folder'] / 'transcriber.json'
+
+
+def _check_transcriber():
+    """The SHA-256 of the two files, once: files put there by hand are trusted no more than downloaded ones."""
+    pins = {item['name']: item['sha256'] for item in paths.TRANSCRIBER['files']}
+    try:
+        if json.loads(_transcriber_marker().read_text(encoding='utf-8')) == pins:
+            return
+    except Exception:
+        pass
+    for item in paths.TRANSCRIBER['files']:
+        if _sha256(_place(item)) != item['sha256']:
+            raise RuntimeError(f'{item["name"]} is not the expected file (its SHA-256 differs): delete it and get it again')
+    _transcriber_marker().write_text(json.dumps(pins, indent=1), encoding='utf-8')
+
+
+def fetch_transcriber():
+    """Download the transcriber's two files and check them (helper process)."""
+    if not transcriber_downloadable():
+        raise SystemExit('The transcriber is not published yet: there is no address to download it from')
+    _transcriber_marker().unlink(missing_ok=True)
+    for item in paths.TRANSCRIBER['files']:
+        _download(item)
+    _check_transcriber()
+    print('installed', flush=True)
 
 
 # ---------------------------------------------------------------- download (helper process)
@@ -101,6 +152,8 @@ def _download(item):
         if target.stat().st_size == item['bytes'] and _sha256(target) == item['sha256']:
             return print(f'already here: {item["name"]}', flush=True)
         target.unlink()
+    if not item.get('url'):
+        raise RuntimeError(f'{item["name"]} is not published yet: there is no address to download it from')
     part = target.with_name(target.name + '.part')
     for attempt in range(6):
         have = part.stat().st_size if part.is_file() else 0
@@ -179,6 +232,17 @@ def caption_file(audio):
     return audio.with_name(audio.stem + '.caption.txt')
 
 
+def needs_lyrics(song):
+    """No lyrics yet, not declared instrumental, and audio the model can be given."""
+    return not song['lyrics'].strip() and not song.get('instrumental') and song['seconds'] is not None \
+        and song['seconds'] >= 20 and not any('.json file cannot be read' in problem for problem in song['problems'])
+
+
+def lyrics_file(audio):
+    audio = Path(audio)
+    return audio.with_name(audio.stem + '.lyrics.txt')
+
+
 def _wav(audio):
     """The song as the model hears it: one channel, 16,000 samples a second, as a WAV file in memory."""
     import numpy as np
@@ -203,19 +267,19 @@ def _wav(audio):
     return out.getvalue()
 
 
-def _ask(port, wav):
-    """One song to the engine, its caption back. Greedy decoding: the same song always gets the same caption."""
+def _chat(port, wav, prompt, max_tokens, **sampling):
+    """One song and one request to the engine: (what the model wrote, why it stopped)."""
     body = dict(messages=[dict(role='user', content=[
         dict(type='input_audio', input_audio=dict(data=base64.b64encode(wav).decode('ascii'), format='wav')),
-        dict(type='text', text=PROMPT)])],
-        max_tokens=400, temperature=0, top_k=1, seed=4242, stream=False, cache_prompt=False)
+        dict(type='text', text=prompt)])],
+        max_tokens=max_tokens, seed=4242, stream=False, cache_prompt=False, **sampling)
     request = urllib.request.Request(f'http://127.0.0.1:{port}/v1/chat/completions', data=json.dumps(body).encode('utf-8'),
                                      headers={'Content-Type': 'application/json'}, method='POST')
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=900) as answer:
                 choice = json.loads(answer.read().decode('utf-8'))['choices'][0]
-            break
+            return str(choice['message']['content'] or ''), choice.get('finish_reason')
         except urllib.error.HTTPError as error:
             raise RuntimeError(f'the engine answered {error.code}: {error.read().decode("utf-8", "replace")[:200]}')
         except (urllib.error.URLError, ConnectionError, http.client.HTTPException) as error:
@@ -225,12 +289,89 @@ def _ask(port, wav):
             if not dropped or attempt == 2 or _stop.is_set() or _engine is None or _engine.poll() is not None:
                 raise
             time.sleep(1)
-    text = ' '.join(str(choice['message']['content'] or '').split())
-    if choice.get('finish_reason') == 'length' and '.' in text:
+
+
+def _caption(port, wav):
+    """The caption of one song. Greedy decoding: the same song always gets the same caption."""
+    text, finish = _chat(port, wav, PROMPT, 400, temperature=0, top_k=1)
+    text = ' '.join(text.split())
+    if finish == 'length' and '.' in text:
         text = text[: text.rfind('.') + 1]                  # cut by the length limit: the unfinished sentence goes
     if not text:
         raise RuntimeError('the model wrote nothing')
     return text
+
+
+def _repeat(items, single, block):
+    """The end of `items` is one block of 1 to 12 items said over and over: (where the repetition starts, block length).
+    At least `block` times in a row, `single` times for a block of one. None when the end is not such a repetition."""
+    best, n = None, len(items)
+    for period in range(1, min(12, n) + 1):
+        last, times = items[n - period:], 1
+        while n - period * (times + 1) >= 0 and items[n - period * (times + 1): n - period * times] == last:
+            times += 1
+        if times >= (single if period == 1 else block) and (best is None or times * period > best[2]):
+            best = (n - times * period, period, times * period)
+    return best and best[:2]
+
+
+def _cut_loop(text):
+    """A transcript that ran to the length limit, with the repetition it got stuck in cut down to two rounds.
+    None when it does not end in a repetition (it was simply long)."""
+    lines = [line.rstrip() for line in text.split('\n')]
+    whole, last = lines[:-1], lines[-1]                     # the last line is the one the limit cut
+    found = _repeat(whole, 5, 3)
+    if found:
+        return '\n'.join(whole[: found[0] + 2 * found[1]])
+    words = last.split()                                    # stuck inside one endless line
+    found = _repeat(words, 12, 6)
+    if found:
+        return '\n'.join(whole + [' '.join(words[: found[0] + 2 * found[1]])])
+    return None
+
+
+def _tidy(text):
+    """A transcript as it is written to the file: no trailing spaces, one empty line at most between parts. If no word
+    was heard, it says so the way the trainer understands. Returns (text, True if nothing was sung)."""
+    lines, blank = [], False
+    for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        line = line.rstrip()
+        if line or (lines and not blank):
+            lines.append(line)
+        blank = not line
+    while lines and not lines[-1]:
+        lines.pop()
+    at = next((i for i, line in enumerate(lines) if line.strip().lower() == '# lyrics'), None)
+    body = lines if at is None else lines[at + 1:]
+    sung = [line for line in body if line.strip() and not line.startswith('#') and not dataset.SECTION.match(line.strip())]
+    if not sung:
+        return '# Lyrics\n[Instrumental]', True
+    return '\n'.join(lines), False
+
+
+def _lyrics(port, wav):
+    """The lyrics of one song as the transcriber writes them ("# Languages", "# Lyrics", sections in square brackets),
+    and a note for the person when something about them needs a look. Greedy decoding first. This model now and then
+    gets stuck repeating a passage until the length limit: then it is asked again with freer settings, and if it gets
+    stuck every time the first answer is kept, cut where the repetition starts."""
+    greedy = dict(temperature=0, top_k=1, repeat_penalty=1.05)
+    text, finish = _chat(port, wav, LYRICS_PROMPT, LYRICS_TOKENS, **greedy)
+    note = None
+    if finish == 'length':
+        cut = _cut_loop(text)
+        if cut is None:
+            text = text[: text.rfind('\n')] if '\n' in text else text
+            note = 'longer than the transcriber can write: the end is missing'
+        else:
+            for temperature, penalty in RETRIES:
+                again, finish = _chat(port, wav, LYRICS_PROMPT, LYRICS_TOKENS, temperature=temperature, top_k=40, repeat_penalty=penalty)
+                if finish != 'length':
+                    text, note = again, 'the transcriber got stuck repeating a passage and was asked again: check these lyrics'
+                    break
+            else:
+                text, note = cut, 'the transcriber got stuck repeating a passage: cut where the repetition starts, check the end'
+    text, silent = _tidy(text)
+    return text, 'no words were heard: written as instrumental' if silent else note
 
 
 # ---------------------------------------------------------------- the engine
@@ -280,11 +421,12 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _start_engine(layers, log):
-    """Start llama.cpp's server on this machine only, and wait until the model is loaded. Returns its port."""
+def _start_engine(layers, log, spec):
+    """Start llama.cpp's server on this machine only, with the model of `spec` (the captioner or the transcriber),
+    and wait until it is loaded. Returns its port."""
     global _engine
-    spec, port = paths.CAPTIONER, _free_port()
-    models = spec['folder'] / 'models'
+    port = _free_port()
+    models = paths.CAPTIONER['folder'] / 'models'
     _engine = subprocess.Popen([str(engine_dir() / 'llama-server.exe'), '-m', str(models / spec['model']),
                                 '--mmproj', str(models / spec['projector']), '-ngl', str(layers), '-c', str(CONTEXT),
                                 '-np', '1', '--host', '127.0.0.1', '--port', str(port)],
@@ -329,30 +471,34 @@ def busy():
 
 
 def job():
-    return dict(_job, written=list(_job.get('written', [])), failed=list(_job.get('failed', [])))
+    return dict(_job, written=list(_job.get('written', [])), failed=list(_job.get('failed', [])), notes=list(_job.get('notes', [])))
 
 
-def start(folder, vram_gb=None, free_gb=None):
-    """Write the missing captions of a folder, in the background. Returns how many songs it will listen to."""
+def start(folder, what='captions', vram_gb=None, free_gb=None):
+    """Write the missing captions (what='captions') or the missing lyrics (what='lyrics') of a folder, in the
+    background. Returns how many songs it will listen to."""
+    lyrics = what == 'lyrics'
     if not available():
         raise ValueError('The captioner is available on Windows only')
     if not installed():
         raise ValueError('The captioner is not installed yet')
+    if lyrics and not transcriber_present():
+        raise ValueError('The transcriber is not installed yet')
     with _lock:
         if busy():
-            raise ValueError('The captioner is already writing captions')
-        songs = [song for song in dataset.scan(folder)['songs'] if needs_caption(song)]
+            raise ValueError('Captions or lyrics are already being written')
+        songs = [song for song in dataset.scan(folder)['songs'] if (needs_lyrics if lyrics else needs_caption)(song)]
         if not songs:
-            raise ValueError('No song without a caption in this folder')
+            raise ValueError('No song without lyrics in this folder' if lyrics else 'No song without a caption in this folder')
         _, layers, needed = next(tier for tier in TIERS if (vram_gb or 0) >= tier[0])
         if free_gb is not None and free_gb < needed:
-            raise ValueError(f'Not enough free graphics memory for the captioner: {needed} GB are needed, '
+            raise ValueError(f'Not enough free graphics memory to listen to the songs: {needed} GB are needed, '
                              f'{round(free_gb, 1)} GB are free. Close the programs that are using the graphics card')
         _stop.clear()
         _job.clear()
-        _job.update(state='running', folder=str(Path(folder)), total=len(songs), done=0, current='', written=[], failed=[],
-                    error=None, loading=True)
-        threading.Thread(target=_work, args=(songs, layers), name='captioner', daemon=True).start()
+        _job.update(state='running', what='lyrics' if lyrics else 'captions', folder=str(Path(folder)), total=len(songs), done=0,
+                    current='', written=[], failed=[], notes=[], error=None, loading=True)
+        threading.Thread(target=_work, args=(songs, layers, lyrics), name='captioner', daemon=True).start()
         return len(songs)
 
 
@@ -361,25 +507,29 @@ def stop():
     _stop_engine()
 
 
-def _work(songs, layers):
+def _work(songs, layers, lyrics):
     paths.DATA.mkdir(parents=True, exist_ok=True)
     try:
         with open(paths.DATA / 'captioner.log', 'w', encoding='utf-8', errors='replace') as log:
             try:
-                port = _start_engine(layers, log)
+                if lyrics:
+                    _check_transcriber()
+                port = _start_engine(layers, log, paths.TRANSCRIBER if lyrics else paths.CAPTIONER)
                 _job['loading'] = False
                 for song in songs:
                     if _stop.is_set():
                         break
                     _job['current'] = song['name']
-                    target = caption_file(song['path'])
+                    target = (lyrics_file if lyrics else caption_file)(song['path'])
                     try:
                         if target.exists():
                             raise FileExistsError
-                        text = _ask(port, _wav(song['path']))
+                        text, note = _lyrics(port, _wav(song['path'])) if lyrics else (_caption(port, _wav(song['path'])), None)
                         with open(target, 'x', encoding='utf-8', newline='\n') as out:
                             out.write(text + '\n')
                         _job['written'].append(song['name'])
+                        if note:
+                            _job['notes'].append(dict(name=song['name'], note=note))
                     except FileExistsError:
                         _job['failed'].append(dict(name=song['name'], error=f'{target.name} is already there: left as it is'))
                     except Exception as error:

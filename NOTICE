@@ -42,6 +42,19 @@ it and the three patches of koda-dernet/acestep-captioner by Gabriel Arévalo
 (MIT License), published in this repository's releases. None of these is
 included.
 
+The transcriber the program downloads on request (Windows) is the ACE-Step
+Transcriber by the ACE-Step team, released under the MIT License, also a
+fine-tune of Qwen2.5-Omni-7B by the Qwen team (Apache License, Version 2.0), in
+our GGUF conversion (Esty/acestep-transcriber-GGUF on Hugging Face, MIT
+License), made with llama.cpp. It is not included.
+
+The score writer the program downloads only when asked is SheetSage2-Refined by
+anime-song (anime-song/SheetSage2-Refined on GitHub and Hugging Face): its code
+is released under the MIT License, its weights under CC BY-NC 4.0, for
+non-commercial use only. It is a fine-tune of SheetSage2 and contains
+MERT-v2-FullSong, both by m-a-p. backend/score_text.py turns what it hears into
+the ABC layout of ACE Music v1 Flash. It is not included.
+
 frontend/dist contains React, React DOM and Scheduler, Copyright (c) Meta
 Platforms, Inc. and affiliates, under the MIT License (see
 THIRD_PARTY_NOTICES.md).
