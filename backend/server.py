@@ -137,7 +137,7 @@ def start_training(body):
     def launch(config):
         """Start it, unless the card was taken while the songs were being read."""
         config.update(gpu=dict(uuid=card['uuid'], name=card.get('name')),
-                      checkpointing='full' if body.get('checkpointing') == 'full' else 'auto')
+                      checkpointing='full' if body.get('checkpointing') == 'full' else 'auto', comfyui=bool(body.get('comfyui')))
         free = lambda: not next((c['busy'] for c in cards() if c['uuid'] == card['uuid']), None) if card['uuid'] else not jobs.running()
         return jobs.start(config, system.on_card(card['uuid']), free)
     model = model_state()

@@ -29,7 +29,7 @@ Il LoRA agisce sul "modello di linguaggio" di Flash, cioè la parte che *scrive*
 3. **Preparazione**: indica la cartella del modello Flash. Il programma scarica da solo quello che manca: il tokenizer audio selezionato (1,7 GB, oppure 285 MB per il più recente; ce ne sono tre tra cui scegliere, vedi sotto), poi l'encoder audio (169 MB), che serve per allenare un LoRA sul DiT e al terzo tokenizer. Se selezioni un altro tokenizer, viene scaricato anche quello. Su Windows poi arriva il captioner (6,8 GB; scrive la descrizione delle canzoni che non ne hanno, vedi [Canzoni senza descrizione](#canzoni-senza-descrizione-il-captioner-windows)) e per ultimo il transcriber (6,2 GB; scrive il testo delle canzoni che non ne hanno, vedi [Canzoni senza testo](#canzoni-senza-testo-il-transcriber-windows)). Una casella in Preparazione spegne l'automatismo; ogni scaricamento ha comunque il suo pulsante, che è quello che riprova dopo un errore.
 4. **Canzoni**: scegli la cartella del dataset. Se alcune canzoni non hanno la descrizione, su Windows un pulsante la fa scrivere al captioner; un altro fa scrivere al transcriber i testi che mancano. Un terzo, facoltativo, fa scrivere gli spartiti (vedi [Canzoni con lo spartito](#canzoni-con-lo-spartito-facoltativo)). Per ogni canzone decidi se va studiata, tenuta per verifica o esclusa.
 5. **Training**: controlla le impostazioni (quelle proposte vanno bene per iniziare) e avvia. Durante il training, **Pausa e libera VRAM** toglie il modello dalla memoria della scheda video così puoi usare la scheda per altro, e **Ricarica e riprendi** fa ripartire il training dallo stesso passo (vedi sotto).
-6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), oppure premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro.
+6. **Risultati**: guarda il grafico e scegli un LoRA salvato. Per generare, carica il file in [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) (**Carica LoRA**), premi **Crea modello** per ottenere una cartella completa di Flash con il LoRA fuso dentro, oppure usa la sua copia per ComfyUI (vedi [Usare un LoRA in ComfyUI](#usare-un-lora-in-comfyui)).
 
 ### Su Linux
 
@@ -92,6 +92,15 @@ acemusic serve --models "<cartella del programma>\data\runs\<nome>\models\<lora>
 ```
 
 Dentro, `lm` contiene il modello con il LoRA fuso; `dit` e `decoder` sono collegamenti agli originali (non occupano spazio). Se poi vuoi una versione quantizzata, quantizza *dopo* la fusione.
+
+### Usare un LoRA in ComfyUI
+
+ComfyUI (dalla v0.49) fa girare Flash dal suo checkpoint, `ace_music_v1_flash_int8_convrot.safetensors`, e legge i LoRA solo nel suo formato. Attiva **Salva anche per ComfyUI** (Training, Impostazioni avanzate): ogni LoRA salvato dal training viene allora scritto anche, con lo stesso nome, in `data\runs\<nome>\comfyui\`. Copialo nella cartella `models\loras` di ComfyUI.
+
+- **Un LoRA del modello di linguaggio** va sulla parte CLIP: **Load LoRA (Model and CLIP)**, tra il checkpoint e **ACE Music Flash Generate Music**; `strength_clip` è la sua intensità. ComfyUI non aggiunge la parola chiave: inizia la descrizione con quella.
+- **Un LoRA del DiT** va sulla parte MODEL: **Load LoRA**, tra il checkpoint e il sampler.
+
+Si possono usare tutti e due, uno dopo l'altro. La copia contiene le stesse matrici del LoRA con i nomi di ComfyUI (`backend\comfyui.py`); il file nella cartella del training resta com'è, per Lucere Frequenza Studio e **Crea modello**, e cancellando un LoRA dalla schermata Risultati si cancella anche la sua copia. Provato con ComfyUI v0.49.1: ogni matrice di entrambi i tipi viene riconosciuta e applicata, e le canzoni si generano con i due caricati. In quel checkpoint i pesi sono a 8 bit, quindi ComfyUI li arrotonda di nuovo dopo aver aggiunto un LoRA: una piccola perdita che i modelli creati qui non hanno.
 
 ## Formato del dataset
 
@@ -229,7 +238,7 @@ Cosa aspettarsi, dalle nostre prove (due dataset da 13 e 16 canzoni, una canzone
 - Rendendo in suono la canzone di verifica a partire dai suoi stessi token, il risultato è venuto più vicino alla registrazione in modo misurabile, ma di poco, e circa metà di quel guadagno era un cambio fisso di tono e volume (un po' più di acuti, un po' più forte, un'immagine stereo leggermente più stretta).
 - All'ascolto, a intensità 1 il suono è rimasto pulito e il cambiamento era difficile da notare; a 2 c'erano artefatti; a 3 è diventato metallico. Da solo non ha portato il timbro di una voce.
 
-Come si usa: [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) prende il file nella finestra **Carica LoRA** (elenco *LoRA per il DiT*): crea una copia della cartella `dit` con il LoRA fuso dentro (circa 6 GB) e riavvia il motore su quella. Per qualsiasi altro programma, nella pagina Risultati, **Crea modello** produce una cartella Flash completa con il LoRA fuso dentro `dit\weights.safetensors` (circa 6 GB; `lm` e `decoder` sono collegamenti agli originali), da indicare come cartella dei modelli al programma con cui generi. Una cartella contiene un solo LoRA fuso: per unirlo a un LoRA del modello di linguaggio, carica quello come file in un programma che usa la cartella creata come modello (Lucere Frequenza Studio accetta un'altra cartella dei modelli con `--models "<cartella creata>"`; non abbiamo ancora provato le due cose insieme lì).
+Come si usa: [Lucere Frequenza Studio](https://github.com/Estylon/Lucere-Frequenza-Studio) prende il file nella finestra **Carica LoRA** (elenco *LoRA per il DiT*): crea una copia della cartella `dit` con il LoRA fuso dentro (circa 6 GB) e riavvia il motore su quella. ComfyUI carica la sua copia così com'è (vedi [Usare un LoRA in ComfyUI](#usare-un-lora-in-comfyui)). Per qualsiasi altro programma, nella pagina Risultati, **Crea modello** produce una cartella Flash completa con il LoRA fuso dentro `dit\weights.safetensors` (circa 6 GB; `lm` e `decoder` sono collegamenti agli originali), da indicare come cartella dei modelli al programma con cui generi. Una cartella contiene un solo LoRA fuso: per unirlo a un LoRA del modello di linguaggio, carica quello come file in un programma che usa la cartella creata come modello (Lucere Frequenza Studio accetta un'altra cartella dei modelli con `--models "<cartella creata>"`; non abbiamo ancora provato le due cose insieme lì).
 
 Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a rank 16). Le sue chiavi sono i nomi dei tensori modificati in `dit/weights.safetensors` seguiti da `.A` e `.B`; i metadati indicano `target: dit`, rank, alpha, e il tokenizer e l'encoder con cui è stato allenato. `backend/flash_dit.py` ricostruisce il DiT con i livelli standard di Transformers seguendo il motore ufficiale; sugli stessi ingressi il suo risultato ha coinciso con quello del motore ufficiale a meno degli arrotondamenti.
 
@@ -238,7 +247,7 @@ Il file si chiama `<nome del training>_dit_lora-eNN.safetensors` (circa 63 MB a 
 - **Il tokenizer non è quello ufficiale.** Il tokenizer audio di Flash non è stato pubblicato; il programma usa uno dei tre tokenizer della comunità che lo imitano (vedi [I tokenizer](#i-tokenizer)). I token che producono sono vicini ma non identici a quelli veri, quindi un LoRA può portare qualche artefatto o un calo di qualità, e riproduce stile e modo di cantare più facilmente del timbro esatto di una voce.
 - **Canzoni lunghe.** Con 24 GB il limite proposto contiene circa 7 minuti di canzone (5 con 16 GB, 3 con 12 GB); il resto del brano viene ignorato. I limiti per le schede sotto i 24 GB vengono dalla memoria misurata su una scheda da 24 GB, non da prove su quelle schede.
 - **Nemmeno l'encoder audio è quello ufficiale.** Un LoRA del DiT impara da latenti fatti da un encoder della comunità, vicini a quelli che darebbe l'encoder di Flash ma non identici. Parte di ciò che un LoRA così impara può essere il colore dell'encoder stesso.
-- **Un LoRA del DiT viene sempre fuso prima dell'uso.** Il motore di Flash non sa caricarne uno mentre gira: Lucere Frequenza Studio lo fonde da solo in una copia della cartella `dit`, gli altri programmi hanno bisogno della cartella fatta con **Crea modello**.
+- **Un LoRA del DiT viene sempre fuso prima dell'uso.** Il motore di Flash non sa caricarne uno mentre gira: Lucere Frequenza Studio lo fonde da solo in una copia della cartella `dit`, gli altri programmi hanno bisogno della cartella fatta con **Crea modello**, tranne ComfyUI, che carica la copia fatta con **Salva anche per ComfyUI**.
 - **Un training alla volta su ogni scheda video.**
 - **Le descrizioni del captioner sono una bozza.** Le scrive un modello ascoltando solo l'audio, e nessuno le controlla: leggile prima di allenare. Solo su Windows.
 - **Anche i testi del transcriber sono una bozza.** Può capire male delle parole e può scrivere una lingua in lettere latine invece che nella sua scrittura: leggili prima di allenare. Solo su Windows.
@@ -274,7 +283,7 @@ frontend\                 interfaccia (React); la versione pronta è in frontend
 vendor\                   tokenizer audio, encoder audio, captioner, transcriber e programma degli spartiti (scaricati dal programma)
 data\cache\tokens         token delle canzoni già convertite
 data\cache\latents        latenti delle canzoni già convertite (solo per il training del DiT)
-data\runs\<nome>          un training: config.json, progress.jsonl, <nome>_lora-*.safetensors, models\
+data\runs\<nome>          un training: config.json, progress.jsonl, <nome>_lora-*.safetensors, comfyui\, models\
 ```
 
 Il programma ascolta solo su `127.0.0.1` (non è raggiungibile da altri computer), a meno che sia avviato con `--remote` (vedi "Su Linux"; `Start.bat --remote` fa lo stesso su Windows). Per ricostruire l'interfaccia dopo una modifica: `cd frontend`, poi `npm install` e `npm run build`.

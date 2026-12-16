@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_dit, jobs, latents, paths, tokens
+from . import comfyui, flash_dit, jobs, latents, paths, tokens
 from .memory import LOOK_EVERY, Checkpointing
 from .train import Run, optimizer_to, prepare
 
@@ -153,9 +153,11 @@ def main(folder):
         def save(epoch, step, name=None):
             name = name or jobs.lora_name(run.folder.name, f'e{int(round(epoch)):02d}', 'dit')
             from .lora import save_lora
-            save_lora(params, run.folder / name, dict(target='dit', rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
-                                                      base='ACE-Music-V1-Flash', tokenizer=kind, window=window,
-                                                      encoder=f"{paths.ENCODER['repo']}@{paths.ENCODER['revision'][:12]}"))
+            meta = dict(target='dit', rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2), base='ACE-Music-V1-Flash',
+                        tokenizer=kind, window=window, encoder=f"{paths.ENCODER['repo']}@{paths.ENCODER['revision'][:12]}")
+            save_lora(params, run.folder / name, meta)
+            if cfg.get('comfyui'):
+                comfyui.save(params, run.folder / name, meta)
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
             return name
 
@@ -172,6 +174,7 @@ def main(folder):
                 name = save(epoch, step)
                 if old and old != name:
                     (run.folder / old).unlink(missing_ok=True)
+                    comfyui.remove(run.folder / old)
                 best.update(loss=held_loss, file=name, epoch=round(epoch, 2))
             elif held and (best['loss'] is None or held_loss < best['loss']):
                 best.update(loss=held_loss, epoch=round(epoch, 2))

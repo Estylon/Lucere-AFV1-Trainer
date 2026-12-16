@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import flash_dit, flash_lm, jobs, lora, paths, score_text, tokens
+from . import comfyui, flash_dit, flash_lm, jobs, lora, paths, score_text, tokens
 from .memory import Checkpointing
 
 KINDS = ('plan', 'score', 'music', 'end')
@@ -269,9 +269,11 @@ def main(folder):
 
         def save(epoch, step, name=None):
             name = name or jobs.lora_name(run.folder.name, f'e{int(round(epoch)):02d}')
-            lora.save_lora(params, run.folder / name, dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2),
-                                                          trigger=trigger.strip(', '), base='ACE-Music-V1-Flash', tokenizer=kind,
-                                                          songs_with_score=sum(s['path'] in sheets for s, _ in train)))
+            meta = dict(rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2), trigger=trigger.strip(', '),
+                        base='ACE-Music-V1-Flash', tokenizer=kind, songs_with_score=sum(s['path'] in sheets for s, _ in train))
+            lora.save_lora(params, run.folder / name, meta)
+            if cfg.get('comfyui'):
+                comfyui.save(params, run.folder / name, meta)
             run.emit('saved', file=name, epoch=round(epoch, 2), step=step)
             return name
 
@@ -290,6 +292,7 @@ def main(folder):
                 name = save(epoch, step)
                 if old and old != name:
                     (run.folder / old).unlink(missing_ok=True)
+                    comfyui.remove(run.folder / old)
                 best.update(loss=held_loss, file=name, epoch=round(epoch, 2))
             elif held and (best['loss'] is None or held_loss < best['loss']):
                 best.update(loss=held_loss, epoch=round(epoch, 2))
