@@ -11,10 +11,10 @@ from . import captioner, dataset, flash_dit, flash_lm, jobs, listen, paths, scor
 ACCESS = dict(key=None)
 COOKIE = 'lucere_key'
 
-DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, accum=1, save_every=2, val_every=2, seed=7,
+DEFAULTS = dict(rank=32, alpha=32, dropout=0.05, lr=1e-4, epochs=20, epochs_auto=True, accum=1, save_every=2, val_every=2, seed=7,
                 keep_best=True, patience=6, min_delta=0.01, score_share=50)
 # For a LoRA on the DiT: an epoch is one pass over every song in excerpts of `window` seconds, and the numbers move less.
-DIT_DEFAULTS = dict(rank=16, alpha=16, lr=1e-4, epochs=4, save_every=1, val_every=1, seed=7, keep_best=True, patience=2,
+DIT_DEFAULTS = dict(rank=16, alpha=16, lr=1e-4, epochs=4, epochs_auto=True, save_every=1, val_every=1, seed=7, keep_best=True, patience=2,
                     min_delta=0.002, window=12.8)
 
 

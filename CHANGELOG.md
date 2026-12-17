@@ -156,6 +156,14 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
   the same file or with a lyrics line over 200 characters (lost line breaks).
 
 ### Changed
+- **Epochs follow the number of songs** (Training): the Epochs field has an *automatic* box, on by default, and the
+  number it shows follows the songs to train on. Language model: 16 up to 10 songs, then fewer (14, 12, 10, 8), down to
+  6 from 22 songs on; before, every new training started at 20. DiT: 6 up to 10 songs, 5 up to 20, 4 beyond. The rule
+  comes from 40 of our trainings with 6 to 31 songs: the language model was at its best on the held-out songs after
+  about 70 to 120 corrections in all (1 song per step), then started to memorise, and the DiT between epoch 3 and 6;
+  each number stays a little past that point, so *Keep only the best LoRA* still finds it. Typing a number switches
+  automatic off; the summary says when the epochs are automatic. The page sends the number it shows, so the server is
+  unchanged apart from `epochs_auto` in the defaults; a form saved before this change starts with automatic on.
 - **Training the language model is about a third faster and takes about half the memory** with the same settings (677 to
   904 tokens/s and 16.1 to 8.7 GB reserved on an RTX 4090 with Windows, every layer checkpointed). The attention no
   longer writes down the whole length x length table where PyTorch has no flash attention (its Windows builds), the

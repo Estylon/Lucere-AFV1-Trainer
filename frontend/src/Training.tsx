@@ -34,6 +34,16 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const dit = form.target === 'dit'
   const f = dit ? form.dit : form                       // the DiT has its own settings, kept apart from the language model's
   const update = (patch: any) => (dit ? updateForm({ dit: { ...form.dit, ...patch } }) : updateForm(patch))
+  // Automatic epochs follow the number of songs to train on. From our trainings with 6 to 31 songs: the language model was at its
+  // best on the held-out songs after about 70-120 corrections in all (1 song per step), the DiT between epoch 3 and 6. The numbers
+  // stay a little past that point, so "Keep only the best LoRA" still finds it.
+  const autoEpochs = (n: number) => dit ? (n <= 10 ? 6 : n <= 20 ? 5 : 4) : Math.min(16, Math.max(6, 2 * Math.round(75 / n)))
+  const auto = f.epochs_auto !== false
+  const epochs = auto && train.length ? autoEpochs(train.length) : f.epochs
+  const epochsField = (min: number, max: number, step: number | string) => <div className="inline">
+    <input type="number" min={min} max={max} step={step} value={epochs} onChange={e => update({ epochs: e.target.value === '' ? '' : Number(e.target.value), epochs_auto: false })} />
+    <input type="checkbox" checked={auto} onChange={e => update(e.target.checked ? { epochs_auto: true } : { epochs, epochs_auto: false })} aria-label={t('Automatic epochs', 'Epoche automatiche')} />
+    <span onClick={e => { e.preventDefault(); update(auto ? { epochs, epochs_auto: false } : { epochs_auto: true }) }}>{t('automatic', 'automatico')}</span></div>
   const blockers = [
     !ready.system && [t('PyTorch cannot see the graphics card', 'PyTorch non vede la scheda video'), 'setup'],
     !ready.tokenizer && [st.tokenizer.items.find((i: any) => i.id === st.tokenizer.selected)?.downloading
@@ -50,8 +60,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
     <input type="number" min={min} max={max} step={step} value={f[key]} onChange={e => update({ [key]: e.target.value === '' ? '' : Number(e.target.value) })} />
   const excerpt = Math.max(4, Number(f.window) || 0)     // seconds
   const steps = dit
-    ? Math.ceil(train.reduce((sum: number, s: any) => sum + Math.max(1, Math.round((s.seconds || 0) / excerpt)), 0) * (Number(f.epochs) || 0))
-    : Math.ceil(train.length * (Number(form.epochs) || 0) / Math.max(1, Number(form.accum) || 1))
+    ? Math.ceil(train.reduce((sum: number, s: any) => sum + Math.max(1, Math.round((s.seconds || 0) / excerpt)), 0) * (Number(epochs) || 0))
+    : Math.ceil(train.length * (Number(epochs) || 0) / Math.max(1, Number(form.accum) || 1))
   const limit = ((Number(form.max_tokens) || 0) - 1200) / 25
   const limitText = limit > 0 ? duration(limit) : '0:00'
   const scored = train.filter((s: any) => s.score).length     // songs whose score can be used
@@ -61,7 +71,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const start = async () => {
     setStarting(true); setError('')
     try {
-      await post('/api/train/start', { ...form, target: dit ? 'dit' : 'lm', alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder, gpu: card?.uuid,
+      await post('/api/train/start', { ...form, ...(dit ? { dit: { ...form.dit, epochs } } : { epochs }), target: dit ? 'dit' : 'lm', alpha: form.alpha_custom ? form.alpha : null, dataset_dir: scan.folder, gpu: card?.uuid,
         songs: [...train, ...held].map((s: any) => ({ path: s.path, role: role(s) })) })
       await refresh()
     } catch (e: any) { setError(tr(e.message)) } finally { setStarting(false) }
@@ -113,8 +123,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         {dit ? <div className="grid">
           <Field label={t('Training name', 'Nome del training')} hint={t('Becomes the name of the folder with the results.', 'Diventa il nome della cartella con i risultati.')}>
             <input value={form.name} placeholder={scan ? scan.folder.split(/[\\/]/).pop() : 'my-lora'} onChange={e => updateForm({ name: e.target.value })} spellCheck={false} /></Field>
-          <Field label={t('Epochs', 'Epoche')} hint={t('How many times every song is covered, a short excerpt at a time. 3 to 6 is usually enough: in our tests nearly all of the improvement on the held-out songs came in the first one or two.',
-            'Quante volte ogni canzone viene ripassata, un breve estratto alla volta. Di solito bastano 3-6: nelle nostre prove quasi tutto il miglioramento sui brani mai studiati è arrivato nella prima o nelle prime due.')}>{number('epochs', 0.25, 200, 'any')}</Field>
+          <Field label={t('Epochs', 'Epoche')} hint={t('How many times every song is covered, a short excerpt at a time. Automatic follows the number of songs to train on: 6 up to 10 songs, 5 up to 20, 4 beyond. In our tests with 6 to 31 songs the held-out songs were at their best between epoch 3 and 6, a little later with few songs, and nearly all of the improvement came in the first one or two. Typing a number turns automatic off.',
+            'Quante volte ogni canzone viene ripassata, un breve estratto alla volta. Automatico segue il numero di canzoni da studiare: 6 fino a 10 canzoni, 5 fino a 20, 4 oltre. Nelle nostre prove, con 6-31 canzoni, i brani mai studiati erano al meglio tra l\'epoca 3 e la 6, un po\' più tardi con poche canzoni, e quasi tutto il miglioramento è arrivato nella prima o nelle prime due. Se scrivi un numero, l\'automatico si spegne.')}>{epochsField(0.25, 200, 'any')}</Field>
           <Field label={t('LoRA size (rank)', 'Grandezza del LoRA (rank)')} hint={t('How much it can learn. 16 is the tested value (a file of about 63 MB).', 'Quanto può imparare. 16 è il valore collaudato (un file di circa 63 MB).')}>{number('rank', 1, 128)}</Field>
           <Field label={t('Learning rate', 'Velocità di apprendimento')} hint={t('How much it corrects at each step. 0.0001 is the tested value.', 'Quanto corregge a ogni passo. 0,0001 è il valore collaudato.')}>{number('lr', 0.000001, 0.01, 'any')}</Field>
           <Field label={t('Excerpt length (seconds)', 'Lunghezza degli estratti (secondi)')} hint={t('The DiT studies short excerpts taken at random, not whole songs. 12.8 is the tested value; longer excerpts need more card memory and more time per step.',
@@ -135,8 +145,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         </div> : <div className="grid">
           <Field label={t('Training name', 'Nome del training')} hint={t('Becomes the name of the folder with the results.', 'Diventa il nome della cartella con i risultati.')}>
             <input value={form.name} placeholder={scan ? scan.folder.split(/[\\/]/).pop() : 'my-lora'} onChange={e => updateForm({ name: e.target.value })} spellCheck={false} /></Field>
-          <Field label={t('Epochs', 'Epoche')} hint={t('How many times the model goes over all the songs. Few songs: 20-30. Many songs (100 or more): 4-8.',
-            'Quante volte il modello ripassa tutte le canzoni. Poche canzoni: 20-30. Molte canzoni (100 o più): 4-8.')}>{number('epochs', 1, 500)}</Field>
+          <Field label={t('Epochs', 'Epoche')} hint={t('How many times the model goes over all the songs. Automatic follows the number of songs to train on: 16 up to 10 songs, then fewer, down to 6 from 22 songs on. In our tests with 6 to 31 songs the held-out songs were at their best after about 70 to 120 corrections in all, then the model began to memorise; "Keep only the best LoRA" keeps that point. The rule was measured with 1 song per step. Typing a number turns automatic off.',
+            'Quante volte il modello ripassa tutte le canzoni. Automatico segue il numero di canzoni da studiare: 16 fino a 10 canzoni, poi meno, fino a 6 da 22 canzoni in su. Nelle nostre prove, con 6-31 canzoni, i brani mai studiati erano al meglio dopo circa 70-120 correzioni in tutto, poi il modello cominciava a imparare a memoria; "Tieni solo il LoRA migliore" conserva quel punto. La regola è misurata con 1 canzone per passo. Se scrivi un numero, l\'automatico si spegne.')}>{epochsField(1, 500, 1)}</Field>
           <Field label={t('LoRA size (rank)', 'Grandezza del LoRA (rank)')} hint={t('How much it can learn. 32 for a few songs, 64 for large datasets. Higher means a bigger file and more risk of memorising.',
             'Quanto può imparare. 32 per pochi brani, 64 per dataset grandi. Più alto = file più grande e più rischio di imparare a memoria.')}>{number('rank', 1, 256)}</Field>
           <Field label={t('Learning rate', 'Velocità di apprendimento')} hint={t('How much it corrects at each step. 0.0001 is the tested value; higher learns faster but less steadily.',
@@ -190,8 +200,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
 
       <section className="card">
         <h2>{t('Summary', 'Riepilogo')}</h2>
-        <p>{t(<><b>{train.length}</b> songs to train on{held.length ? <>, <b>{held.length}</b> for validation</> : ', none for validation'} · <b>{num(steps)}</b> correction steps in all</>,
-          <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
+        <p>{t(<><b>{train.length}</b> songs to train on{held.length ? <>, <b>{held.length}</b> for validation</> : ', none for validation'} · <b>{num(Number(epochs) || 0, Number(epochs) % 1 ? 2 : 0)}</b> epochs{auto && train.length ? ' (automatic)' : ''} · <b>{num(steps)}</b> correction steps in all</>,
+          <><b>{train.length}</b> canzoni da studiare{held.length ? <>, <b>{held.length}</b> di verifica</> : ', nessuna di verifica'} · <b>{num(Number(epochs) || 0, Number(epochs) % 1 ? 2 : 0)}</b> epoche{auto && train.length ? ' (automatiche)' : ''} · <b>{num(steps)}</b> passi di correzione in tutto</>)}
           {dit ? t(` · excerpts of ${num(excerpt, 1)} s`, ` · estratti di ${num(excerpt, 1)} s`)
             : form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
           {!dit && scored > 0 && Number(form.score_share) > 0 && t(` · ${scored} with their score, in ${num(Number(form.score_share))}% of the examples`, ` · ${scored} con lo spartito, nel ${num(Number(form.score_share))}% degli esempi`)}
