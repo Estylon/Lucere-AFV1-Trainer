@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { post, num, duration, tokenizerName, windows, cardName, cardsTaken } from './api'
 import { t, tr } from './i18n'
-import RunView from './RunView'
+import RunView, { Resume } from './RunView'
 
 function Field({ label, hint, children }: { label: string, hint: string, children: any }) {
   return <label className="field"><span>{label}</span>{children}<small>{hint}</small></label>
@@ -56,6 +56,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const limitText = limit > 0 ? duration(limit) : '0:00'
   const scored = train.filter((s: any) => s.score).length     // songs whose score can be used
   const last = st.runs[0]
+  const cut = st.runs.filter((r: any) => r.state === 'interrupted' && r.resumable)     // ended half way: the computer was turned off, or worse
 
   const start = async () => {
     setStarting(true); setError('')
@@ -73,7 +74,12 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
         'Le canzoni sono quelle scelte adesso nella scheda Canzoni: per usare un\'altra cartella, aprila prima lì.')}</p></header>
       : <header className="page"><h1>Training</h1><p>{t('The suggested settings are a good place to start. Each one says what it changes.', 'Le impostazioni proposte vanno bene per iniziare. Ogni voce spiega cosa cambia.')}</p></header>}
       {error && <div className="banner bad">{error}</div>}
-      {!live && last && last.state !== 'running' && <div className="banner">{t('Last training', 'Ultimo training')}: <b>{last.name}</b>. <button className="link" onClick={() => openRun(last.name)}>{t('See the results', 'Vedi i risultati')}</button></div>}
+      {free.length > 0 && cut.map((r: any) => <section className="card" key={r.name}>
+        <h2>{r.name} <span className="pill warn">{t('interrupted', 'interrotto')}</span></h2>
+        <Resume run={r} short act={async fn => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }} />
+        <p className="soft">{t('To leave it there for good, delete its state in Results.', 'Per lasciarlo perdere, cancella il suo stato in Risultati.')} <button className="link" onClick={() => openRun(r.name)}>{t('See the results', 'Vedi i risultati')}</button></p>
+      </section>)}
+      {!live && last && last.state !== 'running' && !cut.includes(last) && <div className="banner">{t('Last training', 'Ultimo training')}: <b>{last.name}</b>. <button className="link" onClick={() => openRun(last.name)}>{t('See the results', 'Vedi i risultati')}</button></div>}
 
       <section className="card">
         <h2>{t('What to train', 'Cosa allenare')}</h2>

@@ -49,6 +49,16 @@ Il programma usa la scheda video solo mentre un training è in corso: senza trai
 
 Un training in pausa occupa invece memoria normale: più o meno quanta ne usava sulla scheda (per il modello di linguaggio, i 4 GB del modello e poco altro). **Ferma e salva** e **Ferma subito** funzionano anche durante la pausa. Il tempo passato in pausa non entra nella velocità, nel tempo rimanente né nei minuti del training.
 
+### Se il computer si spegne durante un training
+
+Ogni cinque minuti, e a ogni pausa, il training scrive il suo stato su disco: il LoRA, la memoria dell'ottimizzatore, il punto raggiunto nell'andamento della velocità di apprendimento, la posizione nelle sequenze di numeri casuali e quella nel giro delle canzoni. Se il computer si spegne, si blocca o va via la corrente, si perdono al massimo gli ultimi cinque minuti di lavoro.
+
+Riavvia il programma: il training compare come **interrotto**, nella scheda Training e in Risultati, con **Riprendi il training**. Riparte dall'ultimo stato scritto, con le stesse canzoni, le stesse impostazioni e lo stesso grafico, e arriva agli stessi file LoRA che avrebbe fatto senza l'interruzione. Vale sia per i training del modello di linguaggio sia per quelli del DiT. Anche **Ferma e salva** scrive lo stato, quindi si può riprendere pure un training fermato con quel pulsante; **Ferma subito** è come spegnere il computer.
+
+Lo stato è il file `resume.pt` nella cartella del training: circa tre volte un LoRA (circa 360 MB a rank 32). Viene cancellato quando il training finisce; per un training che non riprenderai, **Cancella lo stato** in Risultati lo toglie, e i LoRA salvati restano. Un training può continuare solo con le canzoni con cui è partito: se sono cambiate (audio diverso, canzoni aggiunte o tolte, una canzone spostata tra studio e verifica) lo dice e non parte. Se il disco è pieno lo stato non viene scritto, il training continua e la pagina lo segnala. I training avviati prima di questa versione non hanno uno stato e non si possono riprendere.
+
+Quanto torna uguale: nelle nostre prove un training del DiT spento due volte e ripreso è arrivato esattamente allo stesso LoRA di uno mai interrotto. Per il modello di linguaggio i numeri del grafico differiscono di circa lo 0,03%, quanto differiscono tra loro due training non interrotti con le stesse impostazioni: la scheda video non somma i numeri sempre nello stesso ordine.
+
 ### Memoria della scheda video e velocità
 
 Per imparare da una canzone il programma ha bisogno due volte dei risultati intermedi di ogni strato del modello. Può tenerli, ed è veloce ma occupa molta memoria, oppure buttarli e ricalcolarli (*gradient checkpointing*). Con **Memoria e velocità** su **Automatico** (scheda Training, impostazioni avanzate) la scelta si ripete prima di ogni canzone, in base alla memoria della scheda libera in quel momento e alla lunghezza del brano: si tengono tutti gli strati che ci stanno, gli altri si calcolano due volte. Il risultato è lo stesso, cambiano solo tempo e memoria. **Meno memoria possibile** non ne tiene nessuno.
@@ -173,6 +183,7 @@ Una canzone senza testo viene studiata come strumentale, anche se è cantata. In
 - **Che cosa viene scaricato.** 6,2 GB in `vendor\captioner\models`, da solo dopo il captioner oppure con il suo pulsante in Preparazione: i due file di [`Esty/acestep-transcriber-GGUF`](https://huggingface.co/Esty/acestep-transcriber-GGUF) su Hugging Face, dove sono scritti anche il modo in cui sono stati fatti e quello che abbiamo misurato, con licenza e nota di attribuzione. Ogni file arriva da una revisione fissa e viene usato solo se il suo SHA-256 è quello scritto in `backend/paths.py`.
 - **Che cosa scrive.** Una riga `# Languages` con il codice della lingua, poi `# Lyrics` con le sezioni tra parentesi quadre (`[Verse 1]`, `[Chorus]`, `[Guitar Solo]`). Il trainer legge entrambe, quindi la canzone riceve anche la lingua. Dove non sente parole scrive `[Instrumental]`.
 - **Quando si incanta.** Ogni tanto questo modello ripete lo stesso passaggio finché non finisce lo spazio (l'abbiamo visto una volta su sei prove, con il modello non compresso). Il programma se ne accorge, lo richiede fino a tre volte con impostazioni più libere, e se si incanta ogni volta tiene la prima risposta tagliata dove comincia la ripetizione. Le canzoni a cui è successo vengono elencate alla fine: controlla quelle per prime.
+- **Una "n" al posto dell'a capo.** Su alcune canzoni il modello scrive la lettera "n" all'inizio di una riga dove dovrebbe andare a capo, così strofe intere escono su una sola riga lunga (con una "n" davanti a parole che non cominciano così). Il programma se ne accorge (almeno tre di queste lettere, su righe lunghe), ridà al modello la sua stessa risposta fino alla prima di esse con un vero a capo al suo posto, e lo lascia continuare da lì. Nella nostra prova su nove canzoni italiane, quattro venivano così; con questa correzione tutte e quattro sono andate a capo come si deve, senza lettere in più, e le altre cinque sono uscite come prima.
 - **Quanto costa.** Su una RTX 4090 si carica in circa 7 secondi e una canzone tra due minuti e mezzo e quattro richiede da 4 a 6 secondi, con circa 8 GB di memoria video occupati, liberati alla fine. Serve una scheda video senza training in corso, e il captioner deve aver finito.
 - **Che cosa abbiamo visto, e che cosa non sappiamo.** Nella nostra prova su tre canzoni giapponesi ha riconosciuto la lingua di tutte e tre, ma ne ha scritte due in lettere latine e una in scrittura giapponese. Non avevamo i testi veri con cui confrontare, quindi quante parole azzecchi non è misurato: leggi i testi prima di allenare. Non scrive BPM né tonalità.
 
@@ -283,7 +294,7 @@ frontend\                 interfaccia (React); la versione pronta è in frontend
 vendor\                   tokenizer audio, encoder audio, captioner, transcriber e programma degli spartiti (scaricati dal programma)
 data\cache\tokens         token delle canzoni già convertite
 data\cache\latents        latenti delle canzoni già convertite (solo per il training del DiT)
-data\runs\<nome>          un training: config.json, progress.jsonl, <nome>_lora-*.safetensors, comfyui\, models\
+data\runs\<nome>          un training: config.json, progress.jsonl, <nome>_lora-*.safetensors, resume.pt, comfyui\, models\
 ```
 
 Il programma ascolta solo su `127.0.0.1` (non è raggiungibile da altri computer), a meno che sia avviato con `--remote` (vedi "Su Linux"; `Start.bat --remote` fa lo stesso su Windows). Per ricostruire l'interfaccia dopo una modifica: `cd frontend`, poi `npm install` e `npm run build`.

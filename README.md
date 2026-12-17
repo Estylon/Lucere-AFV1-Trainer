@@ -50,6 +50,16 @@ The program uses the graphics card only while a training runs: with no training 
 
 A paused training needs main memory instead: about as much as it used on the card (for the language model, the 4 GB of the model and a little more). **Stop and save** and **Stop now** work during a pause too. The time spent in pause is not counted in the speed, in the time left or in the minutes of the training.
 
+### If the computer is turned off during a training
+
+Every five minutes, and at every pause, a training writes its state to disk: the LoRA, the optimizer's memory, the point reached in the learning-rate schedule, the place in the sequences of random numbers and the place in the round of songs. If the computer is turned off, crashes or loses power, at most the last five minutes of work are lost.
+
+Start the program again: the training shows up as **interrupted**, in the Training tab and in Results, with **Resume training**. It goes on from the last state written, with the same songs, the same settings and the same chart, and ends with the same LoRA files it would have made without the interruption. This works for language-model and DiT trainings alike. **Stop and save** also writes the state, so a training stopped with that button can be resumed too; **Stop now** is like turning the computer off.
+
+The state is the file `resume.pt` in the training's folder: about three times the size of a LoRA (about 360 MB at rank 32). It is deleted when the training finishes; for a training you will not resume, **Delete the state** in Results removes it, and the saved LoRAs stay. A training can only go on with the songs it started with: if they have changed (other audio, songs added or removed, a song moved between training and validation) it says so and does not start. If the disk is full the state is not written, the training goes on and the page says so. Trainings started before this version have no state and cannot be resumed.
+
+How close the result is: in our trials a DiT training turned off twice and resumed ended with the very same LoRA as one never interrupted. For the language model the losses in the chart differ by about 0.03%, as much as two uninterrupted trainings with the same settings differ from each other: the graphics card does not always add the numbers in the same order.
+
 ### Graphics memory and speed
 
 To learn from a song, the program needs every layer's intermediate results twice. It can keep them, which is fast but takes a lot of memory, or throw them away and compute them again (*gradient checkpointing*). With **Memory and speed** on **Automatic** (Training tab, advanced settings) the choice is made again before every song, from the graphics memory that is free at that moment and the length of the song: as many layers as fit are kept, the others are computed twice. The result is the same; only time and memory change. **Least memory** keeps none.
@@ -176,6 +186,7 @@ A song without lyrics is trained as instrumental, even when it is sung. In **Son
 - **What is downloaded.** 6.2 GB into `vendor\captioner\models`, by itself after the captioner or with its button in Setup: the two files of [`Esty/acestep-transcriber-GGUF`](https://huggingface.co/Esty/acestep-transcriber-GGUF) on Hugging Face, where the way they were made and what we measured are written too, with its licence and notice. Each file comes from a fixed revision and is used only if its SHA-256 is the one written in `backend/paths.py`.
 - **What it writes.** A `# Languages` line with the language code, then `# Lyrics` with the sections in square brackets (`[Verse 1]`, `[Chorus]`, `[Guitar Solo]`). The trainer reads both, so the song also gets its language. Where it hears no words it writes `[Instrumental]`.
 - **When it gets stuck.** This model now and then repeats one passage until it runs out of room (we saw it once in six trial runs, with the uncompressed model). The program notices, asks again up to three times with freer settings, and if it is stuck every time keeps the first answer cut where the repetition starts. The songs this happened to are listed when it has finished: check those first.
+- **A stray "n" instead of a line break.** On some songs the model writes the letter "n" at the start of a line where a new line should begin, so whole verses come out as one long line ("n" before words that do not start with it). The program notices (at least three such letters, on long lines), gives the model its own answer back up to the first one with a real line break in its place, and lets it go on from there. In our trial on nine Italian songs, four came out like that; with this correction all four were split into lines with no stray letter left, and the other five came out as before.
 - **What it costs.** On an RTX 4090 it loads in about 7 seconds and a song of two and a half to four minutes takes 4 to 6 seconds, with about 8 GB of graphics memory in use, freed at the end. It needs a card where no training is running, and the captioner must have finished.
 - **What we saw, and what we do not know.** In our trial on three Japanese songs it recognised the language of all three, but wrote two in Latin letters and one in Japanese script. We had no reference lyrics to compare with, so how many words it gets right is not measured: read the lyrics before you train. It does not write BPM or key.
 
@@ -286,7 +297,7 @@ frontend\                 interface (React); the built version is in frontend\di
 vendor\                   audio tokenizers, audio encoder, captioner, transcriber and score writer (downloaded by the program)
 data\cache\tokens         tokens of the songs already converted
 data\cache\latents        latents of the songs already converted (DiT training only)
-data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, comfyui\, models\
+data\runs\<name>          one training: config.json, progress.jsonl, <name>_lora-*.safetensors, resume.pt, comfyui\, models\
 ```
 
 The program listens on `127.0.0.1` only (it cannot be reached from other computers), unless it is started with `--remote` (see "On Linux"; `Start.bat --remote` does the same on Windows). To rebuild the interface after a change: `cd frontend`, then `npm install` and `npm run build`.

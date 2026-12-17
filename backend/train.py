@@ -7,6 +7,7 @@ model and writes checkpoints <run folder>_lora-eNN.safetensors into the run fold
 comes from <run folder>/progress.jsonl, one JSON event per line. A file named "stop" in the run folder
 asks for a clean stop: the current state is saved as a checkpoint first. A file named "pause" asks the worker
 to give the graphics memory back and wait; the training goes on from the same point once the file is removed.
+A run folder that holds a resume.pt (see resume.py) is a training to go on with, not one to begin.
 """
 import gc, json, math, os, random, re, sys, time
 from pathlib import Path
@@ -15,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import comfyui, flash_dit, flash_lm, jobs, lora, paths, score_text, tokens
+from . import comfyui, flash_dit, flash_lm, jobs, lora, paths, resume, score_text, tokens
 from .memory import Checkpointing
 
 KINDS = ('plan', 'score', 'music', 'end')
@@ -29,6 +30,8 @@ class Run:
         # Lets a later session of the program find this worker if its window is closed while the training runs.
         self.mark = self.folder / 'worker.json'
         self.mark.write_text(json.dumps(dict(pid=os.getpid(), started=jobs.process_start(os.getpid()))), encoding='utf-8')
+        if (self.folder / resume.FILE).is_file():
+            self.emit('reopened')        # what an earlier session said about how it ended no longer holds
 
     def emit(self, kind, **data):
         line = json.dumps(dict(t=kind, time=round(time.time(), 1), **data), ensure_ascii=False)
@@ -284,6 +287,7 @@ def main(folder):
         min_delta = float(cfg.get('min_delta') or 0.0)
         best = dict(loss=None, file=None, epoch=None)                    # lowest held-out loss and the file saved for it
         mark = dict(loss=None, epoch=0.0)                                # last clear improvement, for patience
+        outdated = []                                                    # files a better LoRA has taken the place of
 
         def judge(held_loss, step, epoch):
             """After a check: keep the best LoRA and say whether training should stop early."""
@@ -291,8 +295,7 @@ def main(folder):
                 old = best['file']
                 name = save(epoch, step)
                 if old and old != name:
-                    (run.folder / old).unlink(missing_ok=True)
-                    comfyui.remove(run.folder / old)
+                    outdated.append(old)
                 best.update(loss=held_loss, file=name, epoch=round(epoch, 2))
             elif held and (best['loss'] is None or held_loss < best['loss']):
                 best.update(loss=held_loss, epoch=round(epoch, 2))
@@ -301,21 +304,46 @@ def main(folder):
                 return False
             return patience > 0 and epoch - mark['epoch'] >= patience - 1e-6
 
+        keeper = resume.Keeper(run, params, opt, sched, resume.fingerprint([(s.get('role'), c) for s, c in data]))
+        left = keeper.load(rng)
+        if left:
+            run.emit('continued', step=left['step'], epoch=round(left['epoch'], 2))
         run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),
                  parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), truncated=cut, warmup=warmup,
                  with_score=sum(s['path'] in sheets for s, _ in train), score_too_long=too_long, score_share=round(share * 100))
         model.eval(); lora.set_training(model, True)
-        base = verify(0, 0)
-        if held:
-            mark['loss'] = base['held']      # the untouched model is the bar the first improvements are measured against
-        step = seen = done_tokens = 0; t0 = time.time(); recent = []; kept = []
+        step = seen = done_tokens = 0; recent = []; kept = []
         next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
+        order, at, spent = [], 0, 0.0        # the round of songs being gone through, the place in it, the seconds worked
+        if left:
+            step, seen, done_tokens, next_save, next_val = (left[k] for k in ('step', 'seen', 'tokens', 'next_save', 'next_val'))
+            order, at, spent = left['order'], left['at'], left['spent']
+            best.update(left['best']); mark.update(left['mark'])
+            if best['file'] and not (run.folder / best['file']).is_file():
+                best.update(loss=None, file=None, epoch=None)            # deleted meanwhile: the next check saves a new one
+        else:
+            base = verify(0, 0)
+            if held:
+                mark['loss'] = base['held']  # the untouched model is the bar the first improvements are measured against
+        t0 = time.time() - spent
+
+        def note(at):
+            """Where the training is, for a later session to go on from."""
+            keeper.mark(rng, step=step, epoch=seen / len(train), seen=seen, tokens=done_tokens, next_save=next_save, next_val=next_val,
+                        order=order, at=at, spent=time.time() - t0, best=dict(best), mark=dict(mark))
+
+        if not left:
+            note(0); keeper.write()
         stopped = early = False
         while step < total and not stopped and not early:
-            order = train[:]; rng.shuffle(order)
-            fitted = 0
-            for song, codes in order:
+            if at >= len(order):
+                order, at = list(range(len(train))), 0
+                rng.shuffle(order)
+            fitted, first = at, at
+            for at in range(first, len(order)):
+                song, codes = train[order[at]]
                 if run.pause_requested():
+                    keeper.write()                  # the computer can be turned off during a pause
                     t0 += run.pause(move)
                     if run.stop_requested():
                         stopped = True
@@ -371,13 +399,24 @@ def main(folder):
                         save(epoch, step)
                         while next_save <= epoch:
                             next_save += float(cfg['save_every'])
+                    note(at + 1)
+                    if step < total and not early and (outdated or keeper.due()):
+                        keeper.write()
+                    while outdated:                 # only now: the state on disk no longer speaks of them
+                        (run.folder / outdated[0]).unlink(missing_ok=True)
+                        comfyui.remove(run.folder / outdated.pop(0))
                     if step >= total or early:
                         break
                 if run.stop_requested():
                     stopped = True
                     break
+            at = len(order)                         # a new round, unless this one was left half way
             if not fitted and not stopped and not early and step < total:
                 raise RuntimeError('No song fits in the graphics memory: lower the maximum length')
+        if stopped:
+            keeper.write()
+        else:
+            keeper.clear()
         best_text = f'{best["file"]} (epoch {best["epoch"]:g})' if best['file'] else None
         if stopped and keep_best and best['file']:
             run.emit('stopped', message=f'Training stopped: the best LoRA is {best_text}')

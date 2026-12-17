@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import comfyui, flash_dit, jobs, latents, paths, tokens
+from . import comfyui, flash_dit, jobs, latents, paths, resume, tokens
 from .memory import LOOK_EVERY, Checkpointing
 from .train import Run, optimizer_to, prepare
 
@@ -167,14 +167,14 @@ def main(folder):
         min_delta = float(cfg.get('min_delta') or 0.0)
         best = dict(loss=None, file=None, epoch=None)
         mark = dict(loss=None, epoch=0.0)
+        outdated = []                    # files a better LoRA has taken the place of
 
         def judge(held_loss, step, epoch):
             if keep_best and (best['loss'] is None or held_loss < best['loss']):
                 old = best['file']
                 name = save(epoch, step)
                 if old and old != name:
-                    (run.folder / old).unlink(missing_ok=True)
-                    comfyui.remove(run.folder / old)
+                    outdated.append(old)
                 best.update(loss=held_loss, file=name, epoch=round(epoch, 2))
             elif held and (best['loss'] is None or held_loss < best['loss']):
                 best.update(loss=held_loss, epoch=round(epoch, 2))
@@ -183,21 +183,45 @@ def main(folder):
                 return False
             return patience > 0 and epoch - mark['epoch'] >= patience - 1e-6
 
+        keeper = resume.Keeper(run, params, opt, sched, resume.fingerprint([(d['song'].get('role'), d['codes'].cpu()) for d in data]))
+        left = keeper.load(rng)          # the state an earlier session left, if this is a training to go on with
+        if left:
+            run.emit('continued', step=left['step'], epoch=round(left['epoch'], 2))
         run.emit('stage', stage='training', message='Training', total=total, train=len(train), held=len(held),
                  parameters_m=round(sum(p.numel() for p in params.values()) / 1e6, 1), warmup=warmup, per_epoch=len(per_epoch))
-        base = verify(0, 0)
-        if held:
-            mark['loss'] = base['held']
-        step = frames = 0; t0 = time.time(); recent = []
+        step = frames = 0; recent = []
+        next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
+        order, at, spent = [], 0, 0.0    # the round of excerpts being gone through, the place in it, the seconds worked
+        if left:
+            step, frames, recent, next_save, next_val = (left[k] for k in ('step', 'frames', 'recent', 'next_save', 'next_val'))
+            order, at, spent = left['order'], left['at'], left['spent']
+            best.update(left['best']); mark.update(left['mark'])
+            if best['file'] and not (run.folder / best['file']).is_file():
+                best.update(loss=None, file=None, epoch=None)
+        else:
+            base = verify(0, 0)
+            if held:
+                mark['loss'] = base['held']
+        t0 = time.time() - spent
+
+        def note(at):
+            keeper.mark(rng, step=step, epoch=step / len(per_epoch), frames=frames, recent=list(recent), next_save=next_save, next_val=next_val,
+                        order=order, at=at, spent=time.time() - t0, best=dict(best), mark=dict(mark))
+
+        if not left:
+            note(0); keeper.write()
         # caption, lyrics, the two single rows and the audio: the excerpts are all alike, so one choice serves them all
         rows = max(d['prompt'].shape[1] + d['lyric'].shape[1] + 2 + min(window, len(d['z'])) for d in train)
         looked = None
-        next_save = float(cfg['save_every']); next_val = float(cfg['val_every'])
         stopped = early = False
         while step < total and not stopped and not early:
-            order = per_epoch[:]; rng.shuffle(order)
-            for index in order:
+            if at >= len(order):
+                order, at = per_epoch[:], 0
+                rng.shuffle(order)
+            for at in range(at, len(order)):
+                index = order[at]
                 if run.pause_requested():
+                    keeper.write()                  # the computer can be turned off during a pause
                     t0 += run.pause(move); looked = None
                     if run.stop_requested():
                         stopped = True
@@ -243,11 +267,22 @@ def main(folder):
                     save(epoch, step)
                     while next_save <= epoch + 1e-9:
                         next_save += float(cfg['save_every'])
+                note(at + 1)
+                if step < total and not early and (outdated or keeper.due()):
+                    keeper.write()
+                while outdated:                     # only now: the state on disk no longer speaks of them
+                    (run.folder / outdated[0]).unlink(missing_ok=True)
+                    comfyui.remove(run.folder / outdated.pop(0))
                 if step >= total or early:
                     break
                 if run.stop_requested():
                     stopped = True
                     break
+            at = len(order)                         # a new round, unless this one was left half way
+        if stopped:
+            keeper.write()
+        else:
+            keeper.clear()
         best_text = f'{best["file"]} (epoch {best["epoch"]:g})' if best['file'] else None
         if stopped and keep_best and best['file']:
             run.emit('stopped', message=f'Training stopped: the best LoRA is {best_text}')

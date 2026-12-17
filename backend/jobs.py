@@ -7,6 +7,7 @@ from . import comfyui, paths
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # On Linux a worker gets a session of its own, so that Ctrl+C in the terminal, or closing it, does not end the
 # training: the same thing that having no console window does on Windows.
+RESUME = 'resume.pt'     # the same name as in resume.py, which needs PyTorch: this side does not load it
 DETACHED = {} if os.name == 'nt' else dict(start_new_session=True, stdin=subprocess.DEVNULL)
 _workers = {}            # run name -> Popen, for the trainings this session started
 _starting = threading.Lock()
@@ -135,15 +136,59 @@ def _start(config, extra):
         folder = paths.RUNS / f'{name}-{n}'; n += 1
     folder.mkdir(parents=True)
     config = dict(config, name=folder.name)
+    return _launch(folder, config, extra)
+
+
+def _launch(folder, config, extra, again=False):
+    """Write the settings and start the worker on the run folder. again: the folder is a training to go on with."""
     (folder / 'config.json').write_text(json.dumps(config, indent=1, ensure_ascii=False), encoding='utf-8')
     env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', PYTHONUTF8='1', PYTHONIOENCODING='utf-8',
                HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TOKENIZERS_PARALLELISM='false', **extra)
     worker = 'backend.train_dit' if config.get('target') == 'dit' else 'backend.train'
     proc = subprocess.Popen([sys.executable, '-u', '-m', worker, str(folder)], cwd=str(paths.ROOT), env=env,
-                            stdout=open(folder / 'log.txt', 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
+                            stdout=open(folder / 'log.txt', 'a' if again else 'w', encoding='utf-8'), stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
                             **DETACHED)
     _workers[folder.name] = proc
     return folder.name
+
+
+def resumable(folder):
+    """Whether a training that is not running can go on from where it was (see resume.py)."""
+    return (Path(folder) / RESUME).is_file()
+
+
+def settings(name):
+    """The run's folder and what it was started with."""
+    folder = paths.RUNS / safe_name(name)
+    try:
+        return folder, json.loads((folder / 'config.json').read_text(encoding='utf-8'))
+    except Exception:
+        raise ValueError('Training not found')
+
+
+def resume(name, gpu, env=None, free=lambda: True):
+    """Start the worker again on a training that was stopped or interrupted. gpu: the card it goes on with."""
+    with _starting:
+        folder, config = settings(name)
+        if folder.name in _alive():
+            raise ValueError('This training is already running')
+        if not resumable(folder):
+            raise ValueError('There is nothing to resume this training from')
+        if not free():
+            raise ValueError('This graphics card is already in use by a training')
+        for request in ('stop', 'pause'):            # what was asked of the earlier session
+            (folder / request).unlink(missing_ok=True)
+        return _launch(folder, dict(config, gpu=gpu), env or {}, again=True)
+
+
+def forget(name):
+    """Delete the state a training could go on from. Its LoRAs stay."""
+    folder, _ = settings(name)
+    with _starting:
+        if folder.name in _alive():
+            raise ValueError('This training is already running')
+        for file in (RESUME, 'resume.tmp'):
+            (folder / file).unlink(missing_ok=True)
 
 
 def _pick(name, alive):
@@ -189,6 +234,22 @@ def pause(name=None, on=True):
 
 
 def events(folder):
+    """The run's event log, without what no longer holds since the training was resumed: how the earlier session ended, and
+    the steps it took after the state the new one went on from. A LoRA saved twice in the same file counts once."""
+    out = []
+    for event in _logged(folder):
+        kind = event.get('t')
+        if kind == 'reopened':
+            out = [e for e in out if e['t'] not in ('done', 'stopped', 'error', 'skip', 'tokenize', 'paused', 'resumed', 'unkept')]
+        elif kind == 'continued':
+            out = [e for e in out if not (e['t'] in ('step', 'val', 'kept') and e['step'] > event['step'])]
+        elif kind == 'saved':
+            out = [e for e in out if not (e['t'] == 'saved' and e['file'] == event['file'])]
+        out.append(event)
+    return out
+
+
+def _logged(folder):
     out = []
     f = Path(folder) / 'progress.jsonl'
     if f.is_file():
@@ -212,6 +273,7 @@ def summary(folder, detail=False, live=...):
     active = folder.name in (_alive() if live is ... else live)
     state = 'running' if active else 'done' if last('done') else 'stopped' if last('stopped') else 'error' if last('error') else 'interrupted'
     stage = last('stage'); step = last('step'); start_ev = last('start')
+    kept, unkept = last('kept'), last('unkept')
     # a pause: asked with the "pause" file, in effect once the worker says so, over when it says "resumed"
     asked = active and (folder / 'pause').exists()
     turn = next((e for e in reversed(ev) if e['t'] in ('paused', 'resumed')), None)
@@ -223,6 +285,9 @@ def summary(folder, detail=False, live=...):
                           score=sum(bool(s.get('score')) for s in cfg['songs'])),
                stage=stage, step=step, gpu=start_ev, pause=pause, pause_message=turn.get('message') if off else None, error=(last('error') or {}).get('message'), message=(last('stopped') or last('done') or {}).get('message'), early=bool((last('done') or {}).get('early')),
                minutes=(last('done') or {}).get('minutes'),
+               resumable=dict(step=kept['step'] if kept else None, epoch=kept['epoch'] if kept else None, mb=_mb(folder / RESUME)) if not active and resumable(folder) else None,
+               kept=bool(kept) and (folder / RESUME).is_file(),
+               unkept=unkept.get('message') if unkept and (not kept or unkept['time'] > kept['time']) else None,
                checkpoints=[dict(file=file, epoch=e['epoch'], step=e['step'], mb=_mb(folder / file), comfyui_mb=_mb(comfyui.path(folder / file)))
                             for e in ev if e['t'] == 'saved' for file in [saved_file(folder, e['file'])] if file],
                comfyui_folder=str(folder / comfyui.FOLDER),

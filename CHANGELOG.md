@@ -5,6 +5,19 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **Resume an interrupted training** (`backend/resume.py`): every five minutes, at a pause and at **Stop and save**, a
+  training writes `resume.pt` into its run folder (LoRA, optimizer and scheduler state, the Python, CPU and CUDA random
+  states, the place in the round of songs, best and patience marks), written to a new file and then moved over the old
+  one, so that a computer turned off meanwhile leaves the old one whole. A run left `interrupted` or `stopped` with that
+  file shows **Resume training** (Training tab and Results), which starts the worker again on the same folder; the
+  check at step 0 is not repeated, events after the step resumed from are left out of the summary, and a LoRA that a
+  better one replaced is deleted only once the state on disk no longer names it. The file is deleted when the training
+  completes; **Delete the state** removes it by hand. A changed set of songs (checked on their tokens or latents), a
+  damaged file or a full disk are told in words. About three times the size of a LoRA. `POST /api/train/resume` and
+  `POST /api/train/forget` (`name`); `resumable` (`step`, `epoch`, `mb`), `kept` and `unkept` in a run's summary.
+  Tried on an RTX 4090 with six 45-second songs: a DiT training killed twice and resumed, or stopped and resumed, ended
+  with a LoRA identical to the uninterrupted one; for the language model the difference (about 0.03 relative on the
+  LoRA, under 0.003 on the losses) is the same as between two uninterrupted trainings.
 - **Also save for ComfyUI** (advanced settings, off by default): every LoRA a training saves is also written, under
   the same name, into the run's `comfyui/` folder, in the layout ComfyUI's LoRA loaders read (`backend/comfyui.py`):
   a language-model LoRA as `text_encoders.lm.layers.*` (the CLIP side, `strength_clip`), a DiT LoRA as
@@ -141,6 +154,12 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 - "Stop and save" with "Keep only the best LoRA" on no longer writes a `lora-stopped` file when a best LoRA
   is already saved; it reports which file that is.
 - Durations are rounded before being split into minutes and seconds (59.9 s shows as 1:00, not 0:60).
+
+### Fixed
+- **Stray "n" in transcribed lyrics**: on some songs the transcriber writes the letter "n" at the start of a line in
+  place of a line break, so that whole verses come out on one long line. When that happens (at least three such letters,
+  on long lines) it is given its own answer up to the first stray letter, with a real line break there, and goes on
+  from there (`backend/captioner.py`).
 
 ## 2026-12-13
 

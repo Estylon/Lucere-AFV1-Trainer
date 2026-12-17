@@ -198,6 +198,21 @@ def start_training(body):
     return launch(config)
 
 
+def resume_training(body):
+    """Go on with a training that was stopped or interrupted: on its own card if that is free, or on another that is."""
+    folder, config = jobs.settings(body.get('name') or '')
+    if not jobs.resumable(folder):
+        raise ValueError('There is nothing to resume this training from')
+    if [p for p in flash_lm.check_model_dir(config['model_dir']) if not p.startswith('Missing folder')]:
+        raise ValueError('The Flash model folder this training was started with is not there any more')
+    if not system.torch_info().get('cuda'):
+        raise ValueError('PyTorch cannot see an NVIDIA graphics card')
+    own = (config.get('gpu') or {}).get('uuid')
+    card = training_card(own if any(c['uuid'] == own and not c['busy'] for c in cards()) else None)
+    free = lambda: not next((c['busy'] for c in cards() if c['uuid'] == card['uuid']), None) if card['uuid'] else not jobs.running()
+    return jobs.resume(folder.name, dict(uuid=card['uuid'], name=card.get('name')), system.on_card(card['uuid']), free)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'LucereTrainer'
 
@@ -338,6 +353,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, system.torch_info(refresh=True))
             if path == '/api/train/start':
                 return self.reply(200, dict(name=start_training(body)))
+            if path == '/api/train/resume':
+                return self.reply(200, dict(name=resume_training(body)))
+            if path == '/api/train/forget':
+                jobs.forget(body.get('name') or '')
+                return self.reply(200, dict(ok=True))
             if path == '/api/train/stop':
                 jobs.stop(body.get('name'), force=bool(body.get('force')))
                 return self.reply(200, dict(ok=True))

@@ -11,7 +11,7 @@ and with which SHA-256 is in paths.py.
                            for every song of the folder that has none
 A file that is already there is never replaced.
 """
-import base64, hashlib, http.client, io, json, os, platform, shutil, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, http.client, io, json, os, platform, re, shutil, socket, ssl, subprocess, sys, threading, time
 import urllib.error, urllib.request, zipfile
 from pathlib import Path
 
@@ -23,6 +23,9 @@ LYRICS_TOKENS = 2048        # the longest transcript; one that reaches it was ei
 # When the transcriber gets stuck repeating a passage it is asked again, each time freer to move on:
 # (temperature, repeat penalty). The same steps ai-toolkit takes for this model.
 RETRIES = ((0.4, 1.2), (0.7, 1.3), (1.0, 1.5))
+# In some songs (Italian ones, so far) the transcriber writes the "n" of a lost "\n" where a line should end: "a casa nti
+# aspetto" for "a casa / Ti aspetto". Told apart by an "n" before a consonant, see _stray_breaks.
+STRAY = re.compile(r"(?<=\S) +n(?=[bcdfghjklmnpqrstvwxz][\w'\u2019])")
 CONTEXT = 16384             # tokens: a song takes about 25 a second, so this holds the ten minutes below
 MAX_SECONDS = 600           # of a longer song, only the first ten minutes are listened to
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -267,11 +270,12 @@ def _wav(audio):
     return out.getvalue()
 
 
-def _chat(port, wav, prompt, max_tokens, **sampling):
-    """One song and one request to the engine: (what the model wrote, why it stopped)."""
+def _chat(port, wav, prompt, max_tokens, begun='', **sampling):
+    """One song and one request to the engine: (what the model wrote, why it stopped). `begun` is the start of the answer,
+    when the model only has to go on from there; what comes back is the whole answer."""
     body = dict(messages=[dict(role='user', content=[
         dict(type='input_audio', input_audio=dict(data=base64.b64encode(wav).decode('ascii'), format='wav')),
-        dict(type='text', text=prompt)])],
+        dict(type='text', text=prompt)])] + ([dict(role='assistant', content=begun)] if begun else []),
         max_tokens=max_tokens, seed=4242, stream=False, cache_prompt=False, **sampling)
     request = urllib.request.Request(f'http://127.0.0.1:{port}/v1/chat/completions', data=json.dumps(body).encode('utf-8'),
                                      headers={'Content-Type': 'application/json'}, method='POST')
@@ -279,7 +283,8 @@ def _chat(port, wav, prompt, max_tokens, **sampling):
         try:
             with urllib.request.urlopen(request, timeout=900) as answer:
                 choice = json.loads(answer.read().decode('utf-8'))['choices'][0]
-            return str(choice['message']['content'] or ''), choice.get('finish_reason')
+            text = str(choice['message']['content'] or '')       # this engine repeats `begun`, others may not
+            return text if text.startswith(begun) else begun + text, choice.get('finish_reason')
         except urllib.error.HTTPError as error:
             raise RuntimeError(f'the engine answered {error.code}: {error.read().decode("utf-8", "replace")[:200]}')
         except (urllib.error.URLError, ConnectionError, http.client.HTTPException) as error:
@@ -330,6 +335,29 @@ def _cut_loop(text):
     return None
 
 
+def _stray_breaks(text):
+    """Does this transcript have an "n" where its lines should end? A few words of some dialects do begin like that, but
+    they do not make lines as long as two or three put together."""
+    lines = [line for line in text.split('\n') if STRAY.search(line)]
+    return len(STRAY.findall(text)) >= 3 and sum(map(len, lines)) / len(lines) >= 45
+
+
+def _mend(port, wav, text, **sampling):
+    """A transcript with stray "n"s, written again from the first of them on: the model is given its own answer up to
+    there, with the line ended properly, and goes on in the same way. Taking the letters out is not enough, because
+    "ne" may be "e" with a stray letter or the word "ne". Returns (text, True if it could not be done that way)."""
+    for _ in range(5):
+        stray = STRAY.search(text)
+        if not stray:
+            return text, False
+        again, finish = _chat(port, wav, LYRICS_PROMPT, LYRICS_TOKENS,
+                              begun=text[: stray.start()] + '\n' + text[stray.end()].upper(), **sampling)
+        if finish == 'length':
+            break
+        text = again
+    return re.sub(STRAY.pattern + '(.)', lambda found: '\n' + found.group(1).upper(), text), bool(STRAY.search(text))
+
+
 def _tidy(text):
     """A transcript as it is written to the file: no trailing spaces, one empty line at most between parts. If no word
     was heard, it says so the way the trainer understands. Returns (text, True if nothing was sung)."""
@@ -370,6 +398,10 @@ def _lyrics(port, wav):
                     break
             else:
                 text, note = cut, 'the transcriber got stuck repeating a passage: cut where the repetition starts, check the end'
+    if _stray_breaks(text):
+        text, unsure = _mend(port, wav, text, **greedy)
+        if unsure:
+            note = note or 'the transcriber got stuck repeating a passage and was asked again: check these lyrics'
     text, silent = _tidy(text)
     return text, 'no words were heard: written as instrumental' if silent else note
 

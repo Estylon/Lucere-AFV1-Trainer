@@ -3,6 +3,22 @@ import { get, post, num, minutes, stateLabel, tokenizerName, canOpen } from './a
 import { t, tr } from './i18n'
 import LossChart from './LossChart'
 
+/** What can be done with a training that ended half way and whose state is still on disk. */
+export function Resume({ run, act, short }: { run: any, act: (fn: () => Promise<any>) => void, short?: boolean }) {
+  const [asked, setAsked] = useState(false)
+  const r = run.resumable
+  const where = r.step > 0 ? t(`step ${num(r.step)}${run.step ? ` of ${num(run.step.total)}` : ''}, epoch ${num(r.epoch, 1)}`, `passo ${num(r.step)}${run.step ? ` di ${num(run.step.total)}` : ''}, epoca ${num(r.epoch, 1)}`)
+    : t('the beginning: no step had been saved yet', "dall'inizio: nessun passo era ancora stato salvato")
+  return <>
+    <p>{t(`This training can go on from where it was: ${where}. Same songs, same settings, same chart.`,
+      r.step > 0 ? `Questo training può continuare da dov'era: ${where}. Stesse canzoni, stesse impostazioni, stesso grafico.` : `Questo training può ripartire ${where}. Stesse canzoni, stesse impostazioni.`)}</p>
+    <div className="row">
+      <button className="primary" disabled={asked} onClick={() => { setAsked(true); act(() => post('/api/train/resume', { name: run.name }).finally(() => setAsked(false))) }}>{t('Resume training', 'Riprendi il training')}</button>
+      {!short && <button className="danger" disabled={asked} onClick={() => { if (confirm(t(`Delete the state of this training and free ${num(r.mb)} MB? It can no longer be resumed. The saved LoRAs stay.`, `Cancellare lo stato di questo training e liberare ${num(r.mb)} MB? Non si potrà più riprendere. I LoRA salvati restano.`))) act(() => post('/api/train/forget', { name: run.name })) }}>{t(`Delete the state (${num(r.mb)} MB)`, `Cancella lo stato (${num(r.mb)} MB)`)}</button>}
+    </div>
+  </>
+}
+
 export default function RunView({ name, refresh, results, card }: { name: string, refresh: () => void, results?: boolean, card?: string }) {
   const [run, setRun] = useState<any>(null)
   const [error, setError] = useState('')
@@ -77,6 +93,9 @@ export default function RunView({ name, refresh, results, card }: { name: string
           {run.pause === 'paused' && <p className="banner good">{t('Training paused: the model is out of the graphics memory, which other programs can use now (this program keeps a few hundred MB). Nothing is lost: Reload and continue takes up from the same step.',
             'Training in pausa: il modello è fuori dalla memoria della scheda video, che ora possono usare altri programmi (questo programma ne tiene qualche centinaio di MB). Non si perde niente: Ricarica e riprendi riparte dallo stesso passo.')}</p>}
           {run.pause === 'paused' && run.pause_message && <p className="warn-text">{tr(run.pause_message)}</p>}
+          {run.pause === 'paused' && run.kept && <p className="soft">{t('Its state is on disk too: you can even turn the computer off, then resume it from Results.',
+            'Il suo stato è anche su disco: puoi perfino spegnere il computer e riprenderlo poi da Risultati.')}</p>}
+          {run.unkept && <p className="warn-text">{tr(run.unkept)}</p>}
           {run.pause === 'resuming' && <p className="soft">{t('Loading the model back into the graphics memory…', 'Ricarico il modello nella memoria della scheda video…')}</p>}
           <div className="row">
             {!run.pause && <button disabled={stopping} title={t('Takes the model out of the graphics memory and waits, so that you can open other programs. The training is not lost.', 'Toglie il modello dalla memoria della scheda video e aspetta, così puoi aprire altri programmi. Il training non si perde.')}
@@ -84,14 +103,15 @@ export default function RunView({ name, refresh, results, card }: { name: string
             {(run.pause === 'paused' || run.pause === 'pausing') && <button className="primary" disabled={stopping}
               onClick={() => act(() => post('/api/train/pause', { name, on: false }))}>{run.pause === 'paused' ? t('Reload and continue', 'Ricarica e riprendi') : t('Cancel the pause', 'Annulla la pausa')}</button>}
             <button disabled={stopping} onClick={() => { setStopping(true); act(() => post('/api/train/stop', { name })) }}>{t('Stop and save', 'Ferma e salva')}</button>
-            <button className="danger" onClick={() => { if (confirm(t('Stop right now? Progress made since the last save is lost.', 'Fermare subito? Lo stato raggiunto dopo l\'ultimo salvataggio va perso.'))) act(() => post('/api/train/stop', { name, force: true })) }}>{t('Stop now', 'Ferma subito')}</button>
+            <button className="danger" onClick={() => { if (confirm(t('Stop right now? The last minutes of work are lost (five at most); from there it can be resumed later.', 'Fermare subito? Si perdono gli ultimi minuti di lavoro (cinque al massimo); da lì si potrà riprendere in seguito.'))) act(() => post('/api/train/stop', { name, force: true })) }}>{t('Stop now', 'Ferma subito')}</button>
           </div>
         </>}
         {run.state === 'done' && <p>{t(`Training completed in ${minutes(run.minutes)}.`, `Training completato in ${minutes(run.minutes)}.`)}</p>}
         {run.message && <p>{tr(run.message)}</p>}
         {run.error && <div className="banner bad">{tr(run.error)}</div>}
-        {run.state === 'interrupted' && <p className="warn-text">{t('The training ended without finishing (program closed, or stopped at once). The LoRAs already saved can still be used.',
-          'Il training si è interrotto senza concludere (programma chiuso o arresto immediato). I LoRA già salvati restano utilizzabili.')}</p>}
+        {run.state === 'interrupted' && <p className="warn-text">{t('The training ended without finishing (computer turned off, or stopped at once). The LoRAs already saved can still be used.',
+          'Il training si è interrotto senza concludere (computer spento o arresto immediato). I LoRA già salvati restano utilizzabili.')}</p>}
+        {!live && run.resumable && <Resume run={run} act={act} />}
         {run.skipped.length > 0 && <details open><summary>{t(`${run.skipped.length} songs skipped`, `${run.skipped.length} canzoni saltate`)}</summary>
           <ul className="problems">{run.skipped.map((k: any, i: number) => <li key={i}><b>{k.name}</b>: {tr(k.reason)}</li>)}</ul></details>}
       </section>
