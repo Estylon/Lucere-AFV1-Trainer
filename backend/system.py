@@ -85,6 +85,15 @@ def _folder_bytes(folder):
     return sum(f.stat().st_size for f in Path(folder).rglob('*') if f.is_file()) if Path(folder).exists() else 0
 
 
+# downloads that are not of a tokenizer, by the id they run under
+OTHERS = ('encoder', 'encoder-ms2', 'hissyfilter', 'captioner', 'transcriber', 'scorer')
+
+
+def _encoder_id(kind):
+    """The first encoder downloads under 'encoder', the name it had before there was a choice."""
+    return 'encoder' if kind == paths.DEFAULT_ENCODER else f'encoder-{kind}'
+
+
 def _download_log(kind):
     return paths.DATA / f'tokenizer-download-{kind}.log'
 
@@ -93,7 +102,7 @@ def tokenizer_state():
     """Every tokenizer the program knows, which one new trainings use, and the download in progress if any."""
     busy = _download[1] if _download is not None and _download[0].poll() is None else None
     failed = _download[1] if _download is not None and _download[0].poll() not in (None, 0) else None
-    busy, failed = (None if kind in ('encoder', 'captioner', 'transcriber', 'scorer') else kind for kind in (busy, failed))
+    busy, failed = (None if kind in OTHERS else kind for kind in (busy, failed))
     chosen = paths.selected_tokenizer()
     items = []
     for kind, spec in paths.TOKENIZERS.items():
@@ -148,30 +157,54 @@ def download_tokenizer(kind):
                         f'allow_patterns={[spec["weights"]] + spec["extra"]!r})')
 
 
-def encoder_state():
-    """The audio encoder used to train the DiT: there or not, and its download if one is running."""
-    spec = paths.ENCODER
-    busy = _download is not None and _download[1] == 'encoder' and _download[0].poll() is None
-    failed = _download is not None and _download[1] == 'encoder' and _download[0].poll() not in (None, 0)
-    log = _download_log('encoder')
+def _item(name, spec, ready):
+    """One model file with its code, as Setup shows it: there or not, and its download if one is running."""
+    busy = _download is not None and _download[1] == name and _download[0].poll() is None
+    failed = _download is not None and _download[1] == name and _download[0].poll() not in (None, 0)
+    log = _download_log(name)
     return dict(label=spec['label'], repo=spec['repo'], folder=str(spec['folder']), total=spec['bytes'],
-                ready=paths.encoder_ready() and not busy, downloading=busy,
+                ready=ready and not busy, downloading=busy,
                 bytes=sum(f.stat().st_size for pattern in (spec['weights'], '.cache/huggingface/download/*.incomplete')
                           for f in spec['folder'].glob(pattern)) if busy else None,
                 error=log.read_text(encoding='utf-8', errors='replace')[-600:] if failed and log.is_file() else None)
 
 
-def _encoder_fetch():
-    spec = paths.ENCODER
+def encoder_state():
+    """The audio encoders that make the latents of a DiT training: the chosen one at the top level (what the pages
+    ask first), every one in items, Hissyfilter, and the listening check that uses them."""
+    from . import listen
+    chosen = paths.selected_encoder()
+    items = [dict(_item(_encoder_id(kind), spec, paths.encoder_ready(kind)), id=kind) for kind, spec in paths.ENCODERS.items()]
+    return dict(next(item for item in items if item['id'] == chosen), selected=chosen, items=items,
+                hissyfilter=_item('hissyfilter', paths.HISSYFILTER, paths.hissyfilter_ready()),
+                listen=dict(listen.job(), ready=listen.ready()))
+
+
+def _fetch(spec):
+    """The snapshot_download call for one model file and its code, at the reviewed revision."""
     return (f'snapshot_download({spec["repo"]!r}, revision={spec["revision"]!r}, local_dir={str(spec["folder"])!r},'
             f'allow_patterns={[spec["code"], spec["weights"]] + spec["extra"]!r})')
 
 
-def download_encoder():
-    """Fetch the audio encoder (one model file and its Python file) in a helper process, at the reviewed revision."""
+def _encoder_fetch():
+    return _fetch(paths.ENCODER)
+
+
+def download_encoder(kind=paths.DEFAULT_ENCODER):
+    """Fetch one audio encoder (its model file and its code) in a helper process, at the reviewed revision."""
+    if kind not in paths.ENCODERS:
+        raise ValueError('Unknown encoder')
     with _lock:
         if not _busy():
-            _start_download('encoder', 'from huggingface_hub import snapshot_download;' + _encoder_fetch())
+            _start_download(_encoder_id(kind), 'from huggingface_hub import snapshot_download;' + _fetch(paths.ENCODERS[kind]))
+
+
+def download_hissyfilter():
+    """Fetch Hissyfilter (its model file and its code) in a helper process, at the reviewed revision. Only when asked:
+    nothing in a training needs it."""
+    with _lock:
+        if not _busy():
+            _start_download('hissyfilter', 'from huggingface_hub import snapshot_download;' + _fetch(paths.HISSYFILTER))
 
 
 def captioner_state():
@@ -255,7 +288,7 @@ def auto_enabled():
 
 
 def auto_download():
-    """Start the next download that is missing: the selected tokenizer, then the audio encoder, then the captioner
+    """Start the next download that is missing: the selected tokenizer, then the selected audio encoder, then the captioner
     and the transcriber (where they can run, and the transcriber once it is published).
 
     One at a time, and each thing only once by itself since the program started: after a failure (no network,
@@ -266,9 +299,9 @@ def auto_download():
     with _lock:
         if _busy():
             return None
-        kind = paths.selected_tokenizer()
+        kind, encoder = paths.selected_tokenizer(), paths.selected_encoder()
         for name, missing, start in ((kind, not paths.tokenizer_ready(kind), lambda: download_tokenizer(kind)),
-                                     ('encoder', not paths.encoder_ready(), download_encoder),
+                                     (_encoder_id(encoder), not paths.encoder_ready(encoder), lambda: download_encoder(encoder)),
                                      ('captioner', captioner.available() and not captioner.installed(), download_captioner),
                                      ('transcriber', captioner.available() and captioner.transcriber_downloadable()
                                       and not captioner.transcriber_present(), download_transcriber)):

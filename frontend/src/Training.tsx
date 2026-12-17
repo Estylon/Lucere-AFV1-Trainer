@@ -36,7 +36,7 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
   const update = (patch: any) => (dit ? updateForm({ dit: { ...form.dit, ...patch } }) : updateForm(patch))
   const blockers = [
     !ready.system && [t('PyTorch cannot see the graphics card', 'PyTorch non vede la scheda video'), 'setup'],
-    !ready.tokenizer && [st.tokenizer.busy && st.tokenizer.busy !== 'encoder'
+    !ready.tokenizer && [st.tokenizer.items.find((i: any) => i.id === st.tokenizer.selected)?.downloading
       ? t('The audio tokenizer is still being downloaded', 'Il tokenizer audio è ancora in scaricamento')
       : t('The audio tokenizer is not installed', 'Il tokenizer audio non è installato'), 'setup'],
     !ready.model && [t('The Flash model folder is missing', 'Manca la cartella del modello di Flash'), 'setup'],
@@ -195,7 +195,8 @@ export default function Training({ st, ready, scan, roles, form, updateForm, ref
           {dit ? t(` · excerpts of ${num(excerpt, 1)} s`, ` · estratti di ${num(excerpt, 1)} s`)
             : form.trigger ? <> · {t('trigger word', 'parola chiave')} <code>{form.trigger}</code></> : t(' · no trigger word', ' · senza parola chiave')}
           {!dit && scored > 0 && Number(form.score_share) > 0 && t(` · ${scored} with their score, in ${num(Number(form.score_share))}% of the examples`, ` · ${scored} con lo spartito, nel ${num(Number(form.score_share))}% degli esempi`)}
-          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{(dit || st.tokenizer.selected === 'flash-audiotok-lm') && <> · encoder <b>{st.encoder.label}</b></>}</p>
+          {' · tokenizer '}<b>{tokenizerName(st.tokenizer.selected)}</b>{(dit || st.tokenizer.selected === 'flash-audiotok-lm') && <> · encoder <b>{dit ? st.encoder.label
+            : st.encoder.items.find((i: any) => i.id === 'acespec-v2')?.label /* the third tokenizer always reads this one */}</b></>}</p>
         {dit && <p className="soft">{t('The trigger word is not used here: the DiT reads the description the language model writes for itself, and that one never contains it.',
           'La parola chiave qui non si usa: il DiT legge la descrizione che il modello di linguaggio scrive per sé, e quella non la contiene mai.')}</p>}
         {train.length > 0 && !held.length && <p className="warn-text">{t('Without a validation song there is no way to tell whether the model learns the style or memorises the songs. You can set one in the Songs tab.',

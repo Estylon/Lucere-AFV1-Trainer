@@ -103,7 +103,7 @@ export default function App() {
         {offline && <div className="banner bad">{windows()
           ? t('The program is not answering: was the black Start.bat window closed?', 'Il programma non risponde: la finestra nera di Start.bat è stata chiusa?')
           : t('The program is not answering: was the terminal where start.sh runs closed?', 'Il programma non risponde: il terminale in cui gira start.sh è stato chiuso?')}</div>}
-        {tab === 'setup' && <Setup st={st} refresh={refresh} next={() => setTab('dataset')} 
+        {tab === 'setup' && <Setup st={st} refresh={refresh} next={() => setTab('dataset')} songs={songs}
           changed={() => { if (scan) post('/api/scan', { folder: scan.folder }).then(setScan).catch(() => setScan(null)) }} />}
         {tab === 'dataset' && <Dataset st={st} scan={scan} setScan={setScan} roles={roles} setRoles={setRoles} form={form} updateForm={updateForm} next={() => setTab('training')} refresh={refresh} />}
         {tab === 'training' && <Training st={st} ready={ready} scan={scan} roles={roles} form={form} updateForm={updateForm} refresh={refresh}

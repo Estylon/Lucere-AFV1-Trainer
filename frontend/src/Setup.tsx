@@ -40,10 +40,110 @@ const ABOUT: Record<string, () => any> = {
     'Il modello linguistico di Flash stesso con un LoRA e un piccolo adattatore di HoppouAI, non basato su YuE2. Legge ogni canzone attraverso l\'encoder audio (AceSpecEncoder V2, scaricato insieme se manca) con la sua descrizione e il suo testo, e scrive i token; mentre converte carica la parte linguistica del tuo modello di Flash. Il suo autore riporta che sulle canzoni fatte da Flash i suoi token coincidono con quelli veri più spesso di quelli del primo tokenizer (25-29% identici, contro il 22%). Tutte le canzoni da cui ha imparato sono fatte da Flash, e sulle registrazioni reali non l\'abbiamo ancora misurato. Pubblicato con la ACE Music v1 Flash Community License e condiviso dal suo autore solo per ricerca, studio e progetti personali.'),
 }
 
-export default function Setup({ st, refresh, next, changed }: any) {
+// What each audio encoder is. The figures are their authors' measurements unless said otherwise.
+const ABOUT_ENCODER: Record<string, () => any> = {
+  'acespec-v2': () => t(
+    'By romananderson, Apache-2.0 licence. The one this program has always used, and the one the third tokenizer always reads, whatever is chosen here. On 60 songs made by Flash we measured its latents 94% equal to the real ones (R² 0.942); on real recordings the stereo comes back about 2.3 dB narrower.',
+    'Di romananderson, licenza Apache-2.0. Quello che questo programma ha sempre usato, e quello che il terzo tokenizer legge sempre, qualunque sia la scelta qui. Su 60 canzoni fatte da Flash abbiamo misurato i suoi latenti uguali al 94% a quelli veri (R² 0,942); sulle registrazioni reali lo stereo torna più stretto di circa 2,3 dB.'),
+  'ms2': () => t(
+    'By mcnameface. Its author measures half the error of AceSpecEncoder V2 against the real latents (0.021 against 0.043, on songs made by Flash) and bass notes that stay in tune (0.30 semitones off on average, against 0.53). On 6 songs made by Flash that it was not trained on we measured 97% (R² 0.972) against 94% for AceSpecEncoder V2 on the same songs. While it encodes it also runs the low part of Flash\'s own decoder, from your model folder, so it takes about 1 GB more graphics memory. Code Apache-2.0; the weights are under the ACE Music v1 Flash Community License and shared by their author for research, learning and personal projects only. Not built on YuE2.',
+    'Di mcnameface. Il suo autore misura metà dell\'errore di AceSpecEncoder V2 rispetto ai latenti veri (0,021 contro 0,043, su canzoni fatte da Flash) e note del basso che restano intonate (0,30 semitoni di scarto in media, contro 0,53). Su 6 canzoni fatte da Flash su cui non è stato allenato abbiamo misurato 97% (R² 0,972) contro 94% di AceSpecEncoder V2 sulle stesse canzoni. Mentre converte fa girare anche la parte bassa del decoder di Flash, dalla tua cartella del modello, quindi occupa circa 1 GB in più di memoria video. Codice Apache-2.0; i pesi sono sotto la ACE Music v1 Flash Community License e condivisi dal loro autore solo per ricerca, studio e progetti personali. Non basato su YuE2.'),
+}
+
+const size = (bytes: number) => bytes >= 1e9 ? `${num(bytes / 1e9, 1)} GB` : bytes >= 1e6 ? `${num(bytes / 1e6)} MB` : `${num(Math.max(1, bytes / 1e6), 1)} MB`
+
+function Download({ item, onClick, disabled, primary }: any) {
+  return <>
+    {item.downloading && <>
+      <div className="bar"><i style={{ width: `${Math.min(100, 100 * (item.bytes || 0) / item.total)}%` }} /></div>
+      <p className="soft">{num((item.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(item.total / 1e6)} MB</p>
+    </>}
+    {!item.ready && !item.downloading && <button className={primary ? 'primary' : ''} disabled={disabled} onClick={onClick}>{t('Download', 'Scarica')} ({size(item.total)})</button>}
+    {item.error && <pre className="log">{item.error}</pre>}
+  </>
+}
+
+// The audio encoders, Hissyfilter, and the listening check that lets you hear what each encoder keeps of a song.
+function Encoders({ st, act, songs }: any) {
+  const enc = st.encoder, m = st.model, tk = st.tokenizer, hf = enc.hissyfilter, job = enc.listen
+  const [song, setSong] = useState('')
+  const [from, setFrom] = useState('')
+  const running = job.state === 'running'
+  const name = (id: string) => enc.items.find((i: any) => i.id === id)?.label || id
+  const step: Record<string, string> = {
+    loading: t('Starting…', 'Avvio…'), encoders: t('Reading the song…', 'Leggo la canzone…'),
+    decoder: t('Turning the latents back into sound…', 'Ritrasformo i latenti in suono…'), hissyfilter: t('Running Hissyfilter…', 'Passo Hissyfilter…'),
+  }
+  const busyCard = st.system.gpus.length > 0 && st.system.gpus.every((c: any) => c.busy)
+  return (
+    <section className="card">
+      <h2>{t('Optional', 'Facoltativo')} · {t('Audio encoder, to train the DiT', 'Encoder audio, per allenare il DiT')} <Status ok={enc.downloading ? 'busy' : enc.ready}>
+        {enc.downloading ? t('downloading', 'scaricamento') : enc.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
+      <p>{t('Needed only for the second kind of LoRA, the one on the DiT: the part of Flash that turns the written music into sound. It turns your songs into the "latents" the DiT paints. To train the usual LoRA (voice, melody, style) you can skip it.',
+        'Serve solo per il secondo tipo di LoRA, quello sul DiT: la parte di Flash che trasforma la musica scritta in suono. Trasforma le tue canzoni nei "latenti" che il DiT dipinge. Per il LoRA di sempre (voce, melodia, stile) puoi saltarlo.')}</p>
+      <p className="soft">{t('Flash\'s own encoder has not been released, so the community made two. Select the one new DiT trainings use; a training keeps the one it was started with, and the latents of each are kept apart. Each is fetched at a fixed revision that was read before being adopted; with the download box ticked the selected one comes by itself, after the tokenizer.',
+        'L\'encoder ufficiale di Flash non è stato pubblicato, quindi la comunità ne ha fatti due. Seleziona quello che useranno i nuovi training del DiT; un training tiene quello con cui è partito, e i latenti di ciascuno sono conservati a parte. Ognuno viene scaricato a una revisione fissa, letta prima di adottarla; con la casella dei download spuntata quello selezionato arriva da solo, dopo il tokenizer.')}</p>
+      <div className="choices" role="radiogroup" aria-label={t('Audio encoder', 'Encoder audio')}>
+        {enc.items.map((item: any) => {
+          const on = item.id === enc.selected
+          return (
+            <div key={item.id} className={'choice' + (on ? ' on' : '')}>
+              <label className="pick">
+                <input type="radio" name="encoder" checked={on} onChange={() => act(() => post('/api/settings', { encoder: item.id }))} />
+                <b>{item.label}</b>
+                {item.id === 'ms2' && <span className="pill info">{t('new', 'nuovo')}</span>}
+                <Status ok={item.downloading ? 'busy' : item.ready}>{item.downloading ? t('downloading', 'scaricamento') : item.ready ? t('downloaded', 'scaricato') : t('not downloaded', 'da scaricare')}</Status>
+              </label>
+              <p className="soft">{ABOUT_ENCODER[item.id]?.()} <span className="repo">{item.repo}</span></p>
+              <Download item={item} primary={on} disabled={!!tk.busy} onClick={() => act(() => post('/api/encoder/download', { id: item.id }))} />
+            </div>
+          )
+        })}
+      </div>
+      {m.usable && !m.dit_usable && <p className="warn-text">{t('The dit folder of your Flash model is not complete (weights.safetensors, config.json and the tokenizer folder are needed): a DiT LoRA cannot be trained with it.',
+        'La cartella dit del tuo modello di Flash non è completa (servono weights.safetensors, config.json e la cartella tokenizer): con questa non si può allenare un LoRA del DiT.')}</p>}
+
+      <h3>{t('Listen before training', 'Ascolta prima di allenare')}</h3>
+      <p className="soft">{t('Pick a song: the program takes 20 seconds of it, has every installed encoder turn them into a latent, and Flash\'s own decoder turn that latent back into sound. That sound is what a DiT LoRA learns to make: here you hear what each encoder keeps of your song and what it loses. It needs the MS2 encoder (its files hold the decoder\'s code) and a graphics card no training is using; it takes less than a minute.',
+        'Scegli una canzone: il programma ne prende 20 secondi, li fa trasformare in latente da ogni encoder installato e fa ritrasformare quel latente in suono dal decoder di Flash. Quel suono è ciò che un LoRA del DiT impara a fare: qui senti cosa ogni encoder tiene della tua canzone e cosa perde. Serve l\'encoder MS2 (i suoi file contengono il codice del decoder) e una scheda video che nessun training stia usando; ci vuole meno di un minuto.')}</p>
+      <div className="listen-form">
+        <input list="listen-songs" value={song} spellCheck={false} onChange={e => setSong(e.target.value)} aria-label={t('Song file', 'File della canzone')}
+          placeholder={songs?.length ? t('Choose a song of the Songs page, or write the path of an audio file', 'Scegli una canzone della pagina Canzoni, o scrivi il percorso di un file audio')
+            : examplePath(t('Example: D:\\music\\song.flac', 'Esempio: D:\\musica\\canzone.flac'), t('Example: /home/you/music/song.flac', 'Esempio: /home/tu/musica/canzone.flac'))} />
+        <datalist id="listen-songs">{(songs || []).map((s: any) => <option key={s.path} value={s.path}>{s.name}</option>)}</datalist>
+        <input className="short" value={from} inputMode="decimal" onChange={e => setFrom(e.target.value)} aria-label={t('From second', 'Dal secondo')}
+          placeholder={t('from second (empty: a third in)', 'dal secondo (vuoto: a un terzo)')} />
+        <button className="primary" disabled={!job.ready || running || !song.trim() || busyCard}
+          onClick={() => act(() => post('/api/listen/start', { path: song, start: from.trim() === '' ? null : from.replace(',', '.') }))}>
+          {running ? t('Listening…', 'Ascolto…') : t('Listen', 'Ascolta')}</button>
+      </div>
+      {!job.ready && <p className="soft">{t('Download the MS2 encoder above to use it.', 'Scarica l\'encoder MS2 qui sopra per usarla.')}</p>}
+      {job.ready && busyCard && !running && <p className="soft">{t('The graphics card is busy: the check can be made when it is free.', 'La scheda video è occupata: la prova si può fare quando è libera.')}</p>}
+      {running && <p className="soft">{job.song}: {step[job.step] || t(`Encoding with ${name(job.step)}…`, `Converto con ${name(job.step)}…`)}</p>}
+      {job.error && <pre className="log">{tr(job.error)}</pre>}
+      {job.state === 'done' && job.files.length > 0 && <>
+        <p className="soft">{t(`${job.song}, from second ${num(job.start ?? 0, 1)}, ${job.seconds} seconds. All the versions have the same gain; the number is each one's loudness against the original.`,
+          `${job.song}, dal secondo ${num(job.start ?? 0, 1)}, ${job.seconds} secondi. Tutte le versioni hanno lo stesso guadagno; il numero è il volume di ciascuna rispetto all'originale.`)}</p>
+        <ul className="listen">{job.files.map((f: any) => (
+          <li key={f.file}>
+            <span>{f.encoder ? <><b>{name(f.encoder)}</b>{f.filtered ? ' + Hissyfilter' : ''}</> : <b>{t('Original', 'Originale')}</b>}
+              {f.encoder && <small> · {f.level_db > 0 ? '+' : ''}{num(f.level_db, 1)} dB</small>}</span>
+            <audio controls preload="none" src={`/api/listen/${f.file}?v=${job.stamp}`} />
+          </li>))}</ul>
+      </>}
+
+      <h3>Hissyfilter <Status ok={hf.downloading ? 'busy' : hf.ready}>{hf.downloading ? t('downloading', 'scaricamento') : hf.ready ? t('downloaded', 'scaricato') : t('not downloaded', 'da scaricare')}</Status></h3>
+      <p className="soft">{t('A small filter by mcnameface for the sound that comes out of Flash\'s decoder: it takes off the crunchy hiss of the high frequencies (raspy voices, crackling reverb tails). Its author found that the hiss comes from the decoder itself, so no encoder can avoid it. The trainer makes no sound of its own, so here it is used only in the listening check, as one more version of each encoder: it changes nothing in a training or in a LoRA. Code Apache-2.0; the weights are under the ACE Music v1 Flash Community License, for research, learning and personal projects only. Never downloaded by itself.',
+        'Un piccolo filtro di mcnameface per il suono che esce dal decoder di Flash: toglie il fruscio croccante degli acuti (voci raspose, code di riverbero che scricchiolano). Il suo autore ha trovato che il fruscio nasce dal decoder stesso, quindi nessun encoder può evitarlo. Il trainer non produce suono, quindi qui serve solo nella prova d\'ascolto, come versione in più di ogni encoder: non cambia niente in un training né in un LoRA. Codice Apache-2.0; i pesi sono sotto la ACE Music v1 Flash Community License, solo per ricerca, studio e progetti personali. Non viene mai scaricato da solo.')} <span className="repo">{hf.repo}</span></p>
+      <Download item={hf} disabled={!!tk.busy} onClick={() => act(() => post('/api/hissyfilter/download'))} />
+    </section>
+  )
+}
+
+export default function Setup({ st, refresh, next, changed, songs }: any) {
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
-  const torch = st.system.torch, tk = st.tokenizer, m = st.model, enc = st.encoder, cap = st.captioner, tra = st.transcriber, sco = st.scorer
+  const torch = st.system.torch, tk = st.tokenizer, m = st.model, cap = st.captioner, tra = st.transcriber, sco = st.scorer
   const chosen = tk.items.find((item: any) => item.id === tk.selected)
   const allReady = torch.cuda && tk.ready && m.usable
   const act = async (fn: () => Promise<any>) => { setError(''); try { await fn(); await refresh() } catch (e: any) { setError(tr(e.message)) } }
@@ -123,22 +223,7 @@ export default function Setup({ st, refresh, next, changed }: any) {
         {m.path && m.problems.length > 0 && <ul className={'problems' + (m.usable ? ' soft' : '')}>{m.problems.map((p: string) => <li key={p}>{tr(p)}</li>)}</ul>}
       </section>
 
-      <section className="card">
-        <h2>{t('Optional', 'Facoltativo')} · {t('Audio encoder, to train the DiT', 'Encoder audio, per allenare il DiT')} <Status ok={enc.downloading ? 'busy' : enc.ready}>
-          {enc.downloading ? t('downloading', 'scaricamento') : enc.ready ? t('ready', 'pronto') : t('not downloaded', 'da scaricare')}</Status></h2>
-        <p>{t('Needed only for the second kind of LoRA, the one on the DiT: the part of Flash that turns the written music into sound. It turns your songs into the "latents" the DiT paints. To train the usual LoRA (voice, melody, style) you can skip it.',
-          'Serve solo per il secondo tipo di LoRA, quello sul DiT: la parte di Flash che trasforma la musica scritta in suono. Trasforma le tue canzoni nei "latenti" che il DiT dipinge. Per il LoRA di sempre (voce, melodia, stile) puoi saltarlo.')}</p>
-        <p className="soft">{t('Flash\'s own encoder has not been released: this is AceSpecEncoder V2, made by the community and released under the Apache-2.0 licence. The program fetches one model file and one small code file, at a fixed revision that was read before being adopted. With the box above ticked it is downloaded by itself, after the tokenizer.',
-          'L\'encoder ufficiale di Flash non è stato pubblicato: questo è AceSpecEncoder V2, fatto dalla comunità e pubblicato con licenza Apache-2.0. Il programma scarica un file di modello e un piccolo file di codice, a una revisione fissa che è stata letta prima di adottarla. Con la casella qui sopra spuntata viene scaricato da solo, dopo il tokenizer.')} <span className="repo">{enc.repo}</span></p>
-        {enc.downloading && <>
-          <div className="bar"><i style={{ width: `${Math.min(100, 100 * (enc.bytes || 0) / enc.total)}%` }} /></div>
-          <p className="soft">{num((enc.bytes || 0) / 1e6)} MB {t('of about', 'di circa')} {num(enc.total / 1e6)} MB</p>
-        </>}
-        {!enc.ready && !enc.downloading && <button disabled={!!tk.busy} onClick={() => act(() => post('/api/encoder/download'))}>{t('Download (169 MB)', 'Scarica (169 MB)')}</button>}
-        {enc.error && <pre className="log">{enc.error}</pre>}
-        {m.usable && !m.dit_usable && <p className="warn-text">{t('The dit folder of your Flash model is not complete (weights.safetensors, config.json and the tokenizer folder are needed): a DiT LoRA cannot be trained with it.',
-          'La cartella dit del tuo modello di Flash non è completa (servono weights.safetensors, config.json e la cartella tokenizer): con questa non si può allenare un LoRA del DiT.')}</p>}
-      </section>
+      <Encoders st={st} act={act} songs={songs} />
 
       {cap && <section className="card">
         <h2>{t('Optional', 'Facoltativo')} · {t('Captioner, to write the missing captions', 'Captioner, per scrivere le descrizioni mancanti')} {cap.available && <Status ok={cap.downloading ? 'busy' : cap.ready}>

@@ -35,13 +35,36 @@ TOKENIZERS = {
         weights='flash-audiotok-lm-lora.safetensors', projector='flash-audiotok-lm-projector.safetensors',
         extra=['LICENSE', 'NOTICE', 'README.md'], shift=0, bytes=284_751_136),
 }
-# The audio encoder: it turns a recording into the 128-channel latent the DiT paints (Flash's own encoder was not
-# released either). Needed to train the DiT, and by the 'lm' tokenizer, which reads that latent.
-# One model file and one Python file, Apache-2.0.
-ENCODER = dict(
-    label='AceSpecEncoder V2', repo='romananderson/ACE-Music-V1-Flash-utils', revision='489cf0671de7b5d0bf0d070ae833e470e87baee7',
-    folder=VENDOR / 'AceSpecEncoder', code='ace_spec_encoder_v2.py', weights='ace_spec_encoder_v2.safetensors',
-    extra=['README.md'], bytes=168_874_368)
+# The audio encoders: they turn a recording into the 128-channel latent the DiT paints (Flash's own encoder was not
+# released either). Needed to train the DiT; the one chosen in Setup makes the latents of a new DiT training.
+# AceSpecEncoder V2 (romananderson): one model file and one Python file, Apache-2.0. The 'lm' tokenizer always reads
+# its latents, whatever encoder is chosen: it was trained on them.
+# MS2 Latent Encoder (mcnameface): a small Python package and one model file; code Apache-2.0, weights under the
+# ACE Music v1 Flash Community License. While it encodes it runs the low part of Flash's own decoder (the decoder
+# folder of the model), so it needs the model folder. Its package also holds the decoder's code, which the
+# listening check (listen.py) uses to turn a latent back into sound.
+#   code: the file that is there once the code is.
+ENCODERS = {
+    'acespec-v2': dict(
+        label='AceSpecEncoder V2', repo='romananderson/ACE-Music-V1-Flash-utils', revision='489cf0671de7b5d0bf0d070ae833e470e87baee7',
+        folder=VENDOR / 'AceSpecEncoder', code='ace_spec_encoder_v2.py', weights='ace_spec_encoder_v2.safetensors',
+        extra=['README.md'], bytes=168_874_368),
+    'ms2': dict(
+        label='MS2 Latent Encoder', repo='mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder',
+        revision='7c1a07ce808b69b6903d046acb4b9d3a75e17bcf', folder=VENDOR / 'MS2LatentEncoder',
+        code='ms2_latent_encoder/__init__.py', weights='ms2_latent_encoder.safetensors',
+        extra=['ms2_latent_encoder/*', 'LICENSE', 'LICENSE-ACE-Music-v1-Flash', 'NOTICE', 'README.md'], bytes=163_602_000,
+        decoder=True),
+}
+DEFAULT_ENCODER = 'acespec-v2'
+ENCODER = ENCODERS[DEFAULT_ENCODER]      # the one the 'lm' tokenizer reads, and trainings from before the choice
+# Hissyfilter (mcnameface): a small filter for the sound that comes out of Flash's decoder, which takes off the
+# crunchy hiss of the high frequencies. The trainer makes no sound of its own; the listening check uses it.
+# Code Apache-2.0, weights under the ACE Music v1 Flash Community License.
+HISSYFILTER = dict(
+    label='Hissyfilter', repo='mcnameface/ACE-Music-v1-Flash-hissyfilter', revision='5172166a8e5d6b01e8e40f73b43f64bc1d8df141',
+    folder=VENDOR / 'Hissyfilter', code='hissyfilter/__init__.py', weights='hissyfilter.safetensors',
+    extra=['hissyfilter/*', 'LICENSE', 'LICENSE-ACE-Music-v1-Flash', 'NOTICE', 'README.md'], bytes=1_000_000)
 # The captioner: it listens to a song and writes its caption, for the songs that have none (captioner.py).
 # ACE-Step Captioner by the ACE-Step team (MIT), in the GGUF conversion by dernet, run by llama.cpp b10796 with the
 # audio library ("mtmd") built from the three patches of koda-dernet/acestep-captioner: without them llama.cpp
@@ -149,10 +172,24 @@ def tokenizer_ready(kind):
     return (CODE_DIR / 'wannabe_tokenizer' / 'quantizer.py').is_file()
 
 
-def encoder_ready():
-    folder = ENCODER['folder']
-    return (folder / ENCODER['weights']).is_file() and (folder / ENCODER['code']).is_file() \
+def _fetched(spec):
+    folder = spec['folder']
+    return (folder / spec['weights']).is_file() and (folder / spec['code']).is_file() \
         and not list(folder.glob('.cache/huggingface/download/*.incomplete'))
+
+
+def encoder_ready(kind=DEFAULT_ENCODER):
+    return _fetched(ENCODERS[kind])
+
+
+def hissyfilter_ready():
+    return _fetched(HISSYFILTER)
+
+
+def selected_encoder():
+    """The encoder new DiT trainings use: the one chosen in Setup, else the first one."""
+    chosen = load_settings().get('encoder')
+    return chosen if chosen in ENCODERS else DEFAULT_ENCODER
 
 
 def selected_tokenizer():

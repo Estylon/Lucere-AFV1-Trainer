@@ -5,6 +5,29 @@ All notable changes to Lucere AFV1 Trainer. Dates are YYYY-MM-DD.
 ## Unreleased
 
 ### Added
+- **A second audio encoder, MS2 Latent Encoder** by mcnameface (`backend/latents.py`, `backend/paths.py`): Setup now
+  lists two encoders for DiT training, *AceSpecEncoder V2* (still the default) and *MS2 Latent Encoder*
+  (`mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder`, pinned at revision `7c1a07ce`, 164 MB), each with its own
+  download button; the selected one is downloaded by itself. MS2 runs the low part of Flash's own decoder while it
+  encodes, so it needs the model's `decoder` folder and about 1 GB more graphics memory. A DiT training records the
+  encoder in its `config.json` and keeps it when resumed (a resume whose encoder is missing is refused with a reason);
+  older runs, and the third tokenizer, always use AceSpecEncoder V2. Latents are cached per encoder (MS2 adds `|ms2`
+  to the cache key; AceSpecEncoder V2's keys are unchanged, so its cache stays valid). The LoRA's `encoder` metadata
+  names the repository and revision. `encoder` in `POST /api/settings`; `id` in `POST /api/encoder/download`;
+  `selected`, `items`, `hissyfilter` and `listen` in the state's `encoder`. Measured on 6 songs made by Flash, whose
+  real latents are known: R² 0.972 for MS2 against 0.938 for AceSpecEncoder V2. A two-epoch DiT training with MS2
+  on 4 songs ran on an RTX 4090 at 5.8 GB peak.
+- **Listen before training** (Setup, `backend/listen.py`): 20 seconds of any song, encoded by every installed encoder
+  and played back through Flash's decoder, side by side with the original at one shared gain, with each version's
+  loudness against the original. Cut on the song's 1920-sample frame grid (off the grid the decoder rebuilds the high
+  frequencies badly). Runs as a helper process on a free card, refused while a training, the captioner or the score
+  writer uses it; the WAV files stay in `data/listen` until the next check. `POST /api/listen/start` (`path`, `start`),
+  `GET /api/listen/<file>.wav`. Needs MS2, whose package holds the decoder code.
+- **Hissyfilter** by mcnameface (`mcnameface/ACE-Music-v1-Flash-hissyfilter`, pinned at `5172166a`, about 1 MB),
+  downloaded only with its button in Setup (`POST /api/hissyfilter/download`): a filter for the high-frequency hiss of
+  Flash's decoder. Used only in the listening check, as one more version of each encoder; it changes nothing in a
+  training or a LoRA. MS2's and Hissyfilter's code is Apache-2.0, their weights are under the ACE Music v1 Flash
+  Community License (research, learning and personal projects only).
 - **Resume an interrupted training** (`backend/resume.py`): every five minutes, at a pause and at **Stop and save**, a
   training writes `resume.pt` into its run folder (LoRA, optimizer and scheduler state, the Python, CPU and CUDA random
   states, the place in the round of songs, best and patience marks), written to a new file and then moved over the old

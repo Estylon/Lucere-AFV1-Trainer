@@ -23,15 +23,15 @@ CHECK_TIMES = (0.2, 0.5, 0.8, 0.95)      # the noise levels a check measures at,
 CHECK_WINDOWS = 4
 
 
-def encode_songs(run, songs):
-    """The latent of every song; the encoder is loaded only if some song is not in the cache yet."""
+def encode_songs(run, songs, kind=paths.DEFAULT_ENCODER, model_dir=None):
+    """The latent of every song by the encoder `kind`; it is loaded only if some song is not in the cache yet."""
     encoder = None
     out = []
     for i, song in enumerate(songs, 1):
         try:
-            if latents.cached(song['path']) is None and encoder is None:
+            if latents.cached(song['path'], kind) is None and encoder is None:
                 run.emit('stage', stage='encoder', message='Loading the audio encoder')
-                encoder = latents.load_encoder('cuda')
+                encoder = latents.load_encoder('cuda', kind, model_dir)
             out.append(latents.song_latent(encoder, song['path']))
             run.emit('tokenize', i=i, n=len(songs), name=song['name'], what='latent', seconds=round(len(out[-1]) / 25))
         except Exception as error:
@@ -39,6 +39,8 @@ def encode_songs(run, songs):
             run.emit('skip', name=song['name'], reason=f'audio not converted to a latent: {error}')
         if run.stop_requested():
             break
+    if encoder is not None:
+        encoder.close()
     del encoder
     torch.cuda.empty_cache()
     return out + [None] * (len(songs) - len(out))
@@ -62,7 +64,9 @@ def main(folder):
         if run.stop_requested():
             run.emit('stopped', message='Stopped before training began'); return
         run.emit('stage', stage='latents', message='Converting songs to latents')
-        all_latents = encode_songs(run, [s for s, c in zip(cfg['songs'], all_codes) if c is not None])
+        # trainings from before the choice of the encoder had the first one
+        encoder_kind = cfg.get('encoder') if cfg.get('encoder') in paths.ENCODERS else paths.DEFAULT_ENCODER
+        all_latents = encode_songs(run, [s for s, c in zip(cfg['songs'], all_codes) if c is not None], encoder_kind, cfg['model_dir'])
         if run.stop_requested():
             run.emit('stopped', message='Stopped before training began'); return
         data = []
@@ -154,7 +158,7 @@ def main(folder):
             name = name or jobs.lora_name(run.folder.name, f'e{int(round(epoch)):02d}', 'dit')
             from .lora import save_lora
             meta = dict(target='dit', rank=cfg['rank'], alpha=cfg['alpha'], step=step, epoch=round(epoch, 2), base='ACE-Music-V1-Flash',
-                        tokenizer=kind, window=window, encoder=f"{paths.ENCODER['repo']}@{paths.ENCODER['revision'][:12]}")
+                        tokenizer=kind, window=window, encoder=f"{paths.ENCODERS[encoder_kind]['repo']}@{paths.ENCODERS[encoder_kind]['revision'][:12]}")
             save_lora(params, run.folder / name, meta)
             if cfg.get('comfyui'):
                 comfyui.save(params, run.folder / name, meta)

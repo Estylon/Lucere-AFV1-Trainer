@@ -130,3 +130,9 @@ line.cross { stroke: var(--soft); stroke-width: 1; stroke-dasharray: 3 3; }
 .choice p { margin: 6px 0 0; }
 .choice button { margin-top: 10px; }
 .choice .repo { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; white-space: nowrap; }
+.listen-form { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.listen-form input { flex: 1; min-width: 260px; font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; }
+.listen-form input.short { flex: 0 0 210px; min-width: 0; font-family: inherit; }
+ul.listen { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+ul.listen li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+ul.listen audio { height: 34px; width: min(420px, 100%); }

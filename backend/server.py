@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit, parse_qs, unquote
 
-from . import captioner, dataset, flash_dit, flash_lm, jobs, paths, scores, system, tokens
+from . import captioner, dataset, flash_dit, flash_lm, jobs, listen, paths, scores, system, tokens
 
 # Remote access (start with --remote): the key every request must then carry. None = this machine only.
 ACCESS = dict(key=None)
@@ -26,7 +26,8 @@ def model_state():
 
 
 def cards():
-    """The graphics cards, each with what this program is doing on it: busy = None, 'training', 'captions', 'lyrics' or 'scores'."""
+    """The graphics cards, each with what this program is doing on it: busy = None, 'training', 'captions', 'lyrics',
+    'scores' or 'listen'."""
     out = [dict(card, busy=None, run=None, suggested_max_tokens=system.suggested_max_tokens(card.get('vram_gb') or card['total_gb']))
            for card in system.gpus()]
     if not out:
@@ -34,7 +35,7 @@ def cards():
     by_id = {card['uuid']: card for card in out}
     for run in jobs.running():                          # a run from before the choice of the card is on the first one
         by_id.get(run['gpu'], out[0]).update(busy='training', run=run['name'])
-    for helper, what in ((captioner, captioner.job().get('what')), (scores, 'scores')):
+    for helper, what in ((captioner, captioner.job().get('what')), (scores, 'scores'), (listen, 'listen')):
         if helper.busy():
             by_id.get(helper.job().get('gpu'), out[0]).update(busy=what)
     return out
@@ -89,6 +90,8 @@ def start_captions(body):
         raise ValueError('A training is running: captions and lyrics can be written when it has finished')
     if scores.busy():
         raise ValueError('Scores are being written: wait for them to finish, or stop')
+    if listen.busy():
+        raise ValueError('A listening check is running: wait for it to finish')
     if system.captioner_state()['downloading']:
         raise ValueError('The captioner is still being downloaded: wait for it to finish')
     if what == 'lyrics' and system.transcriber_state()['downloading']:
@@ -105,6 +108,8 @@ def start_scores(body):
         raise ValueError('A training is running: scores can be written when it has finished')
     if captioner.busy():
         raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
+    if listen.busy():
+        raise ValueError('A listening check is running: wait for it to finish')
     if system.scorer_state()['downloading']:
         raise ValueError('SheetSage2-Refined is still being downloaded: wait for it to finish')
     if scores.busy():
@@ -126,6 +131,8 @@ def training_card(wanted):
         raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
     if card['busy'] == 'scores':
         raise ValueError('Scores are being written: wait for them to finish, or stop')
+    if card['busy'] == 'listen':
+        raise ValueError('A listening check is running: wait for it to finish')
     if card['busy']:
         raise ValueError('A training is already running' if len(found) == 1 else 'This graphics card is already in use by a training')
     return card
@@ -164,15 +171,18 @@ def start_training(body):
     if body.get('target') == 'dit':
         if not model['dit_usable']:
             raise ValueError('The dit folder of the Flash model is not complete')
-        if not paths.encoder_ready():
+        encoder = paths.selected_encoder()
+        if not paths.encoder_ready(encoder):
             if system.encoder_state()['downloading']:
                 raise ValueError('The audio encoder is still being downloaded: wait for it to finish')
             raise ValueError('The audio encoder is not installed yet')
+        if paths.ENCODERS[encoder].get('decoder') and not (Path(model['path']) / 'decoder' / 'weights.safetensors').is_file():
+            raise ValueError('The MS2 encoder needs the decoder folder of the Flash model')
         form = body.get('dit') or {}
         number = lambda key, kind, low, high: min(high, max(low, kind(DIT_DEFAULTS[key] if form.get(key) in (None, '') else form[key])))
         rank = number('rank', int, 1, 128)
         return launch(dict(
-            name=name, target='dit', model_dir=model['path'], dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind,
+            name=name, target='dit', model_dir=model['path'], dataset_dir=body.get('dataset_dir'), songs=songs, tokenizer=kind, encoder=encoder,
             rank=rank, alpha=number('alpha', float, 0.1, 512) if form.get('alpha_custom') and form.get('alpha') else float(rank),
             lr=number('lr', float, 1e-6, 1e-2), epochs=number('epochs', float, 0.25, 200), save_every=number('save_every', float, 0.25, 200),
             val_every=number('val_every', float, 0.25, 200), window=round(number('window', float, 4, 40) * 25), seed=number('seed', int, 0, 999999),
@@ -198,6 +208,28 @@ def start_training(body):
     return launch(config)
 
 
+def start_listen(body):
+    """The listening check of one song (listen.py), on a card nothing of this program is using."""
+    model = model_state()
+    if not model['path']:
+        raise ValueError('Choose the model folder')
+    if captioner.busy():
+        raise ValueError('Captions or lyrics are being written: wait for them to finish, or stop')
+    if scores.busy():
+        raise ValueError('Scores are being written: wait for them to finish, or stop')
+    if listen.busy():
+        raise ValueError('A listening check is already running')
+    if not system.torch_info().get('cuda'):
+        raise ValueError('PyTorch cannot see an NVIDIA graphics card')
+    card = free_card()
+    if not card:
+        raise ValueError('A training is running: the listening check can be made when it has finished')
+    start = body.get('start')
+    listen.start(str(body.get('path') or '').strip().strip('"'), None if start in (None, '') else float(start),
+                 model['path'], free_gb(card), card['uuid'], system.on_card(card['uuid']))
+    return system.encoder_state()
+
+
 def resume_training(body):
     """Go on with a training that was stopped or interrupted: on its own card if that is free, or on another that is."""
     folder, config = jobs.settings(body.get('name') or '')
@@ -205,6 +237,8 @@ def resume_training(body):
         raise ValueError('There is nothing to resume this training from')
     if [p for p in flash_lm.check_model_dir(config['model_dir']) if not p.startswith('Missing folder')]:
         raise ValueError('The Flash model folder this training was started with is not there any more')
+    if config.get('target') == 'dit' and not paths.encoder_ready(config.get('encoder') if config.get('encoder') in paths.ENCODERS else paths.DEFAULT_ENCODER):
+        raise ValueError('The audio encoder this training was started with is not installed')
     if not system.torch_info().get('cuda'):
         raise ValueError('PyTorch cannot see an NVIDIA graphics card')
     own = (config.get('gpu') or {}).get('uuid')
@@ -284,6 +318,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(404, dict(error='Training not found'))
                 run['merges'] = jobs.merge_state(name)
                 return self.reply(200, run)
+            if path.startswith('/api/listen/'):
+                found = listen.file(path.rsplit('/', 1)[1])        # a sound of the last listening check
+                if not found:
+                    return self.reply(404, dict(error='not found'))
+                return self.reply(200, found.read_bytes(), 'audio/wav')
             if path.startswith('/api/'):
                 return self.reply(404, dict(error='not found'))
         except Exception as error:
@@ -310,6 +349,10 @@ class Handler(BaseHTTPRequestHandler):
                 allowed = {k: body[k] for k in ('model_dir', 'dataset_dir', 'trigger', 'form') if k in body}
                 if 'auto_download' in body:
                     allowed['auto_download'] = bool(body['auto_download'])
+                if 'encoder' in body:
+                    if body['encoder'] not in paths.ENCODERS:
+                        raise ValueError('Unknown encoder')
+                    allowed['encoder'] = body['encoder']        # a training keeps the one it was started with
                 if 'tokenizer' in body:
                     if body['tokenizer'] not in paths.TOKENIZERS:
                         raise ValueError('Unknown tokenizer')
@@ -317,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('A training is already running')
                     allowed['tokenizer'] = body['tokenizer']
                 paths.save_settings(allowed)
-                if 'tokenizer' in allowed or allowed.get('auto_download'):
+                if 'tokenizer' in allowed or 'encoder' in allowed or allowed.get('auto_download'):
                     system.auto_download()         # what was just chosen starts now, not at the watcher's next look
                 return self.reply(200, dict(settings=paths.load_settings(), model=model_state(), tokenizer=system.tokenizer_state()))
             if path == '/api/pick-folder':
@@ -328,7 +371,12 @@ class Handler(BaseHTTPRequestHandler):
                 system.download_tokenizer(str(body.get('id') or paths.selected_tokenizer()))
                 return self.reply(200, system.tokenizer_state())
             if path == '/api/encoder/download':
-                system.download_encoder()
+                system.download_encoder(str(body.get('id') or paths.DEFAULT_ENCODER))
+                return self.reply(200, system.encoder_state())
+            if path == '/api/listen/start':
+                return self.reply(200, start_listen(body))
+            if path == '/api/hissyfilter/download':
+                system.download_hissyfilter()
                 return self.reply(200, system.encoder_state())
             if path == '/api/captioner/download':
                 system.download_captioner()
